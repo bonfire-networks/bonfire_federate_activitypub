@@ -40,6 +40,11 @@ defmodule Bonfire.Federate.ActivityPub.RuntimeConfig do
       config :activity_pub, :incoming_signatures, unsigned: :accept
     end
 
+    # Linked Data signatures (`RsaSignature2017`) in incoming documents are checked with VERIFY_LD_SIGNATURES=1, else handled as absent (see `ActivityPub.Safety.LinkedDataSignatures.enabled?/0`)
+    if System.get_env("VERIFY_LD_SIGNATURES") == "1" do
+      config :activity_pub, :incoming_signatures, ld_signatures: :verify
+    end
+
     # Record every document a remote sends us verbatim, pushed or fetched, for interop research — see `Testing.Interop.capture/2`.
     # Writes unbounded amounts of other instances' traffic to disk, so it stays a dev/test tool: gated on the same `:env` check that decides whether `Testing.Interop` is compiled at all, so the two can't disagree, and off even there unless explicitly asked for.
     if @env in [:test, :dev] and
