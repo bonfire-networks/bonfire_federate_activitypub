@@ -311,6 +311,9 @@ defmodule Bonfire.Federate.ActivityPub.Dance.PostsTest do
 
     emoji_url = emoji[:url] || Bonfire.Common.Media.emoji_url(emoji)
 
+    # delivery inserts a per-recipient `f/<target>/` segment after `/files/redir/`, so match the file path that follows it
+    emoji_path = String.split(emoji_url, "/files/redir/", parts: 2) |> List.last()
+
     # Use the shortcode in a post
     attrs = %{post_content: %{html_body: "Hello #{shortcode} world!"}}
     {:ok, post} = Posts.publish(current_user: me, post_attrs: attrs, boundary: "public")
@@ -329,7 +332,7 @@ defmodule Bonfire.Federate.ActivityPub.Dance.PostsTest do
 
       # FIXME: Check that the federated post content includes the emoji shortcode and NOT its image representation
       # assert object.post_content.html_body =~ shortcode
-      assert object.post_content.html_body =~ emoji_url
+      assert object.post_content.html_body =~ emoji_path
 
       # Fetch the AP JSON to double-check for emoji tags
       # the fetcher signs the request, as the remote instance requires for objects
