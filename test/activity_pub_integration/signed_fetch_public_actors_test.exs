@@ -84,11 +84,22 @@ defmodule Bonfire.Federate.ActivityPub.SignedFetchPublicActorsTest do
       assert Map.delete(unsigned, "updated") == Map.delete(signed, "updated")
     end
 
-    test "an unsigned fetch of a public person gets the same full actor a signed fetch gets" do
-      path = ap_path(fake_user!())
+    test "an unsigned fetch of a public person gets the same full actor a signed fetch gets, ML-DSA key included" do
+      user = fake_user!()
+
+      # a person with an ML-DSA key, so servers that don't sign their fetches can still get it to verify what we sign with it
+      {:ok, actor} = ActivityPub.Actor.get_cached(pointer: user)
+      {:ok, _} = ActivityPub.Safety.Keys.mldsa_keypair(actor)
+
+      path = ap_path(user)
 
       signed = fetch(path, @signer) |> assert_full_actor("Person")
       unsigned = fetch(path) |> assert_full_actor("Person")
+
+      assert Enum.any?(
+               unsigned["assertionMethod"],
+               &(&1["id"] == unsigned["id"] <> "#ml-dsa-44-key")
+             )
 
       # `updated` is when the document was generated, so differs between the two fetches
       assert Map.delete(unsigned, "updated") == Map.delete(signed, "updated")

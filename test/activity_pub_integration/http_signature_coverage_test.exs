@@ -16,6 +16,24 @@ defmodule Bonfire.Federate.ActivityPub.HTTPSignatureCoverageTest do
   @host "localhost"
   @path "/pub/shared_inbox"
 
+  # OTP has ML-DSA only when the OpenSSL it was built against does (3.5 or later); without it the ML-DSA keys and tests are left out
+  @mldsa_levels for {alg, type, code} <- [
+                      {"ml-dsa-44", :mldsa44, 0x1210},
+                      {"ml-dsa-65", :mldsa65, 0x1211},
+                      {"ml-dsa-87", :mldsa87, 0x1212}
+                    ],
+                    type in :crypto.supports(:public_keys),
+                    do: {alg, type, code}
+
+  @nodebb_components [
+    "@method",
+    "@authority",
+    "@target-uri",
+    "content-type",
+    "content-digest",
+    "date"
+  ]
+
   setup do
     n = System.unique_integer([:positive])
     signer = "https://sig#{n}.local/users/sam"
@@ -27,13 +45,77 @@ defmodule Bonfire.Federate.ActivityPub.HTTPSignatureCoverageTest do
       :public_key.pem_entry_encode(:SubjectPublicKeyInfo, public_key)
       |> then(&:public_key.pem_encode([&1]))
 
+    # the sender's other keys, published as FEP-521a Multikeys in `assertionMethod` with the ids Pixelfed gives them; each is {private key for RFC9421.sign, keyId, alg}
+    {ed_public, ed_private} = :crypto.generate_key(:eddsa, :ed25519)
+
+    mldsa =
+      for {alg, type, code} <- @mldsa_levels, into: %{} do
+        {public, private} = :public_key.generate_key(type)
+        {alg, %{private: private, public: public, code: code}}
+      end
+
+    multikey = fn fragment, code, raw, encoding, controller ->
+      %{
+        "id" => signer <> fragment,
+        "type" => "Multikey",
+        "controller" => controller,
+        "publicKeyMultibase" =>
+          ActivityPub.Safety.Multibase.encode(
+            ActivityPub.Safety.Multibase.encode_varint(code) <> raw,
+            encoding
+          )
+      }
+    end
+
+    {foreign_public, foreign_private} = :crypto.generate_key(:eddsa, :ed25519)
+
+    assertion_method =
+      [multikey.("#ed25519-key", 0xED, ed_public, :base58btc, signer)] ++
+        for {alg, %{public: {_, _, raw}, code: code}} <- mldsa do
+          multikey.("##{alg}-key", code, raw, :base58btc, signer)
+        end ++
+        [
+          # listed by the sender, but claiming another actor controls it
+          multikey.(
+            "#foreign-key",
+            0xED,
+            foreign_public,
+            :base58btc,
+            "https://elsewhere.local/users/x"
+          )
+        ] ++
+        for %{public: {_, _, raw}} <- List.wrap(mldsa["ml-dsa-65"]) do
+          # the same ML-DSA-65 key again, written base64url: incoming keys are read in either encoding
+          multikey.("#ml-dsa-65-key-u", 0x1211, raw, :base64url, signer)
+        end
+
+    keys =
+      %{
+        "ed25519" =>
+          {{:ed_pri, :ed25519, ed_public, ed_private}, signer <> "#ed25519-key", "ed25519"},
+        "foreign" =>
+          {{:ed_pri, :ed25519, foreign_public, foreign_private}, signer <> "#foreign-key",
+           "ed25519"}
+      }
+      |> Map.merge(
+        for {alg, %{private: private}} <- mldsa, into: %{} do
+          {alg, {private, signer <> "##{alg}-key", alg}}
+        end
+      )
+      |> Map.merge(
+        for %{private: private} <- List.wrap(mldsa["ml-dsa-65"]), into: %{} do
+          {"ml-dsa-65-u", {private, signer <> "#ml-dsa-65-key-u", "ml-dsa-65"}}
+        end
+      )
+
     actor =
       Simulate.actor_json(signer, "sam", %{
         "publicKey" => %{
           "id" => signer <> "#main-key",
           "owner" => signer,
           "publicKeyPem" => public_key_pem
-        }
+        },
+        "assertionMethod" => assertion_method
       })
 
     mock(fn
@@ -44,7 +126,7 @@ defmodule Bonfire.Federate.ActivityPub.HTTPSignatureCoverageTest do
 
     {:ok, _} = ActivityPub.Actor.get_cached_or_fetch(ap_id: signer)
 
-    %{signer: signer, private_key: private_key, n: n}
+    %{signer: signer, private_key: private_key, n: n, keys: keys, actor: actor}
   end
 
   # a `Create` of a post by the signer, as JSON text
@@ -212,8 +294,15 @@ defmodule Bonfire.Federate.ActivityPub.HTTPSignatureCoverageTest do
     assert held?(note_id), "a delivery signed as Lemmy signs was not taken"
   end
 
-  # an RFC 9421 delivery, with `Content-Digest` only (no `Digest`), as NodeBB sends it. `components` are the covered ones, `created` the creation time of the signature (nil leaves it out of the parameters)
-  defp deliver_9421(ctx, body, components, created) do
+  # an RFC 9421 delivery, with `Content-Digest` only (no `Digest`), as NodeBB sends it. `components` are the covered ones, `created` the creation time of the signature (nil leaves it out of the parameters), `key` the sender's key to sign with: `:rsa` (its `#main-key`, no `alg`, as before) or a name in `ctx.keys` (with that key's `alg`, as Pixelfed sends it), or `{key name, alg}` to name another algorithm than the key's
+  defp deliver_9421(ctx, body, components, created, key \\ :rsa) do
+    {private_key, key_id, alg} =
+      case key do
+        :rsa -> {ctx.private_key, ctx.signer <> "#main-key", nil}
+        {name, alg} -> ctx.keys[name] |> put_elem(2, alg)
+        name -> ctx.keys[name]
+      end
+
     base = ActivityPub.Web.base_uri()
     date = http_date()
     content_digest = "sha-256=:" <> Base.encode64(:crypto.hash(:sha256, body)) <> ":"
@@ -229,9 +318,10 @@ defmodule Bonfire.Federate.ActivityPub.HTTPSignatureCoverageTest do
     }
 
     {sig_input, sig} =
-      HTTPSignatures.RFC9421.sign(ctx.private_key, ctx.signer <> "#main-key", values,
+      HTTPSignatures.RFC9421.sign(private_key, key_id, values,
         components: components,
-        created: created || 0
+        created: created || 0,
+        alg: alg
       )
 
     sig_input =
@@ -293,5 +383,160 @@ defmodule Bonfire.Federate.ActivityPub.HTTPSignatureCoverageTest do
     )
 
     refute held?(note_id), "a delivery signed two days ago was taken"
+  end
+
+  describe "RFC 9421 signed with a key from the sender's assertionMethod (FEP-521a Multikey), as Pixelfed signs" do
+    for name <- ["ed25519"] ++ Enum.map(@mldsa_levels, &elem(&1, 0)) do
+      test "control: #{name} vouches for the delivery, and the sender's host is known to verify #{name}",
+           ctx do
+        host = URI.parse(ctx.signer).host
+
+        # what fetching the sender's actor taught us is forgotten, so what is known after comes from the delivery
+        ActivityPub.Instances.put_host_cache(host, :signature_algs, nil)
+
+        {note_id, body} = create(ctx.signer, ctx.n)
+
+        deliver_9421(ctx, body, @nodebb_components, System.os_time(:second), unquote(name))
+
+        assert held?(note_id),
+               "an RFC 9421 delivery signed with the sender's #{unquote(name)} key was not taken"
+
+        assert ActivityPub.Safety.HTTP.Signatures.get_signature_algs(host) == [unquote(name)],
+               "a host that signs with #{unquote(name)} verifies it, and we'll sign to it with it"
+      end
+    end
+
+    if Enum.any?(@mldsa_levels, &match?({"ml-dsa-65", _, _}, &1)) do
+      test "control: an ML-DSA key published base64url ('u') instead of base58btc vouches for the delivery",
+           ctx do
+        {note_id, body} = create(ctx.signer, ctx.n)
+
+        deliver_9421(ctx, body, @nodebb_components, System.os_time(:second), "ml-dsa-65-u")
+
+        assert held?(note_id), "a delivery signed with a key written base64url was not taken"
+      end
+
+      test "a signature that does not cover the content digest does not vouch for the body",
+           ctx do
+        {note_id, body} = create(ctx.signer, ctx.n)
+
+        deliver_9421(
+          ctx,
+          body,
+          ["@method", "@target-uri", "date"],
+          System.os_time(:second),
+          "ml-dsa-65"
+        )
+
+        refute held?(note_id),
+               "a body that its signature does not cover was taken as the signer's"
+      end
+
+      test "a signature with a stale created time is not taken", ctx do
+        {note_id, body} = create(ctx.signer, ctx.n)
+
+        deliver_9421(
+          ctx,
+          body,
+          @nodebb_components,
+          System.os_time(:second) - 2 * 24 * 60 * 60,
+          "ml-dsa-65"
+        )
+
+        refute held?(note_id), "a delivery signed two days ago was taken"
+      end
+
+      test "an alg other than the key's is not taken", ctx do
+        for alg <- ["ml-dsa-44", "ed25519"] do
+          {note_id, body} = create(ctx.signer, ctx.n)
+
+          deliver_9421(ctx, body, @nodebb_components, System.os_time(:second), {"ml-dsa-65", alg})
+
+          refute held?(note_id), "an ML-DSA-65 signature naming #{alg} was taken"
+        end
+      end
+
+      # cavage is RSA only: given an ML-DSA key, OTP would check the signature against a SHA-256 of the signing string, which is no standard algorithm
+      test "a cavage signature naming an ML-DSA key is not taken", ctx do
+        {note_id, body} = create(ctx.signer, ctx.n)
+        {private_key, key_id, _alg} = ctx.keys["ml-dsa-65"]
+        date = http_date()
+
+        signature =
+          HTTPSignatures.sign(private_key, key_id, %{
+            "(request-target)": "post #{@path}",
+            date: date,
+            digest: digest(body),
+            host: @host
+          })
+
+        %{build_conn() | host: @host, req_headers: [{"host", @host}]}
+        |> put_req_header("date", date)
+        |> put_req_header("digest", digest(body))
+        |> put_req_header("signature", signature)
+        |> put_req_header("content-type", "application/activity+json")
+        |> post(@path, body)
+
+        ObanHelpers.perform_all()
+        refute held?(note_id), "a cavage signature with an ML-DSA key was taken"
+      end
+    end
+
+    test "a key the sender lists but says another actor controls is not taken", ctx do
+      {note_id, body} = create(ctx.signer, ctx.n)
+
+      deliver_9421(ctx, body, @nodebb_components, System.os_time(:second), "foreign")
+
+      refute held?(note_id), "a delivery signed with a key the sender doesn't control was taken"
+    end
+
+    test "a key the sender added after we stored its actor: the actor is fetched again and the key found",
+         ctx do
+      signer = "https://rotated#{ctx.n}.local/users/sam"
+      {ed_public, ed_private} = :crypto.generate_key(:eddsa, :ed25519)
+      before = Map.delete(ctx.actor, "assertionMethod") |> Map.put("id", signer)
+
+      added =
+        Map.put(before, "assertionMethod", [
+          %{
+            "id" => signer <> "#ed25519-key",
+            "type" => "Multikey",
+            "controller" => signer,
+            "publicKeyMultibase" =>
+              ActivityPub.Safety.Multibase.encode(
+                ActivityPub.Safety.Multibase.encode_varint(0xED) <> ed_public,
+                :base58btc
+              )
+          }
+        ])
+
+      mock(fn
+        %{method: :get, url: ^signer} -> json(before)
+        %{method: :get} -> %Tesla.Env{status: 404, body: ""}
+      end)
+
+      {:ok, _} = ActivityPub.Actor.get_cached_or_fetch(ap_id: signer)
+
+      mock(fn
+        %{method: :get, url: ^signer} -> json(added)
+        %{method: :get} -> %Tesla.Env{status: 404, body: ""}
+        %{method: :post} -> %Tesla.Env{status: 202, body: ""}
+      end)
+
+      ctx = %{
+        ctx
+        | signer: signer,
+          keys: %{
+            "ed25519" =>
+              {{:ed_pri, :ed25519, ed_public, ed_private}, signer <> "#ed25519-key", "ed25519"}
+          }
+      }
+
+      {note_id, body} = create(signer, ctx.n)
+      deliver_9421(ctx, body, @nodebb_components, System.os_time(:second), "ed25519")
+
+      assert held?(note_id),
+             "a delivery signed with a key added since we stored the sender was not taken"
+    end
   end
 end

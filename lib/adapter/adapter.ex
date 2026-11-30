@@ -462,17 +462,24 @@ defmodule Bonfire.Federate.ActivityPub.Adapter do
             )
         )
 
-      # a character holds its key itself, a user or group under its character (`AdapterUtils.format_actor/2` reads either)
-      character =
-        case character do
-          %Bonfire.Data.Identity.Character{} -> repo().preload(character, [:actor], force: true)
-          _ -> repo().preload(character, [character: [:actor]], force: true)
-        end
+      actor_with_stored_key(character)
+    end
+  end
 
-      case AdapterUtils.character_to_actor(character) do
-        %ActivityPub.Actor{} = saved -> {:ok, saved}
-        other -> error(other, "Could not format the actor after saving its key")
-      end
+  # more keys for an actor that has some (`ActivityPub.Safety.Keys.mldsa_keypair/2` adds its ML-DSA key after the RSA key): written only if the keys stored are still the ones the new text was made from, in one statement, so that of requests adding a key at once, one wins and the others see its key instead of replacing it; the actor returned carries the keys then stored
+  def update_local_actor(actor, %{keys: pem, expect_stored_keys: expected})
+      when is_binary(pem) and is_binary(expected) do
+    with {:ok, character} <- AdapterUtils.get_or_fetch_character_by_ap_id(actor) do
+      import Ecto.Query, only: [from: 2]
+
+      character_id = id(character)
+
+      from(a in Bonfire.Data.ActivityPub.Actor,
+        where: a.id == ^character_id and a.signing_key == ^expected
+      )
+      |> repo().update_all(set: [signing_key: pem])
+
+      actor_with_stored_key(character)
     end
   end
 
@@ -533,6 +540,27 @@ defmodule Bonfire.Federate.ActivityPub.Adapter do
 
       other ->
         error(other, "Could not find actor to update")
+    end
+  end
+
+  # the actor with the key as stored now, read again: the one we were given was loaded before the write
+  defp actor_with_stored_key(character) do
+    # a character holds its key itself; a user has it on itself, a group under its character (`AdapterUtils.format_actor/2` reads `actor` first, then `character.actor`), so every one of those the struct has is read again: one left loaded from before the write would be read instead of the stored key
+    character =
+      case character do
+        %Bonfire.Data.Identity.Character{} ->
+          repo().preload(character, [:actor], force: true)
+
+        %{actor: _} ->
+          repo().preload(character, [:actor, character: [:actor]], force: true)
+
+        _ ->
+          repo().preload(character, [character: [:actor]], force: true)
+      end
+
+    case AdapterUtils.character_to_actor(character) do
+      %ActivityPub.Actor{} = saved -> {:ok, saved}
+      other -> error(other, "Could not format the actor after saving its key")
     end
   end
 
