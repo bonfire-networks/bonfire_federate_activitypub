@@ -417,6 +417,121 @@ if Bonfire.Common.Extend.extension_enabled?(:bonfire_gatherings) do
       end
     end
 
+    describe "inviting a person elsewhere" do
+      setup %{me: me, me_actor: me_actor} do
+        {:ok, invitee} = Bonfire.Federate.ActivityPub.Simulate.fake_remote_user()
+        invitee = Repo.maybe_preload(invitee, character: [:peered])
+
+        # control: with the same setup, an activity that should reach the followers does (see "who hears of an answer")
+        follow!(@follower, me_actor)
+
+        {:ok, me: me, invitee: invitee}
+      end
+
+      defp local_event!(me, opts) do
+        {:ok, event} =
+          Bonfire.Gatherings.Events.create(
+            [
+              current_user: me,
+              event_attrs: %{
+                post_content: %{name: "A gathering"},
+                time_span: %{
+                  has_beginning: DateTime.add(DateTime.utc_now(), 3600, :second),
+                  has_end: DateTime.add(DateTime.utc_now(), 7200, :second)
+                }
+              }
+            ]
+            |> Keyword.merge(opts)
+          )
+
+        event
+      end
+
+      defp invites(me_actor), do: Enum.filter(sent(me_actor), &(&1.data["type"] == "Invite"))
+
+      # the JSON that goes to each inbox, with the inboxes
+      defp published(me_actor, activity) do
+        me_actor
+        |> ActivityPub.Federator.APPublisher.prepare_publish_params(activity)
+        |> Enum.map(&{URI.parse(&1.inbox).host, Jason.decode!(&1.json)})
+      end
+
+      test "an invitation to an invite-only event sends the Invite to them alone (the follower gets nothing), with the event inside",
+           %{me: me, me_actor: me_actor, invitee: invitee} do
+        event = local_event!(me, boundary: "mentions", membership: "invite_only")
+
+        assert {:error, _} = ActivityPub.Object.get_cached(pointer: event.id),
+               "control: the event has no AP object before it is invited to"
+
+        assert {:ok, _} = RSVPs.invite(me, invitee, event)
+
+        # the event got its AP object for the Invite, and its Create went to no one
+        assert %ActivityPub.Object{data: %{"type" => "Create"}} =
+                 create =
+                 ActivityPub.Object.get_activity_for_object_ap_id(ap_id_of(event))
+
+        refute_enqueued(
+          worker: ActivityPub.Federator.Workers.PublisherWorker,
+          args: %{"op" => "publish", "activity_id" => create.id, "repo" => repo()}
+        )
+
+        assert Bonfire.Boundaries.can?(invitee, :read, event), "control: they were granted read"
+
+        assert [%{data: %{"to" => [@actor]} = data} = invite] = invites(me_actor)
+        refute Map.has_key?(data, "cc")
+        refute @public in List.wrap(data["to"])
+        assert data["actor"] == me_actor.ap_id
+
+        assert [{"mocked.local", %{"type" => "Invite", "object" => object}}] =
+                 published(me_actor, invite)
+
+        assert %{"type" => "Event", "id" => object_id} = object
+        assert object_id == ap_id_of(event)
+      end
+
+      test "a nudge on an open event sends the Invite with the event inside, to them alone",
+           %{me: me, me_actor: me_actor, invitee: invitee} do
+        event = local_event!(me, boundary: "public", membership: "open")
+        assert Bonfire.Boundaries.can?(invitee, :read, event), "control: they can read it"
+
+        assert {:ok, _} = RSVPs.invite(me, invitee, event)
+
+        assert [%{data: %{"to" => [@actor]}} = invite] = invites(me_actor)
+
+        assert [
+                 {"mocked.local",
+                  %{"type" => "Invite", "object" => %{"type" => "Event"} = object}}
+               ] =
+                 published(me_actor, invite)
+
+        assert object["id"] == ap_id_of(event)
+      end
+
+      test "an invitee loaded as the invite picker loads them (no peering preloaded) still gets the Invite",
+           %{me: me, me_actor: me_actor, invitee: invitee} do
+        event = local_event!(me, boundary: "mentions", membership: "invite_only")
+        [loaded] = Bonfire.Common.Needles.list!([invitee.id], current_user: me)
+
+        assert {:ok, _} = RSVPs.invite(me, loaded, event)
+
+        assert [%{data: %{"to" => [@actor]}}] = invites(me_actor)
+      end
+
+      test "inviting again, or someone of ours, sends nothing more", %{
+        me: me,
+        me_actor: me_actor,
+        invitee: invitee
+      } do
+        event = local_event!(me, boundary: "mentions", membership: "invite_only")
+
+        assert {:ok, _} = RSVPs.invite(me, invitee, event)
+        assert {:ok, _} = RSVPs.invite(me, invitee, event)
+        assert {:ok, _} = RSVPs.invite(me, fake_user!(), event)
+
+        assert [_one] = invites(me_actor)
+      end
+    end
+
     describe "boosting a remote event" do
       test "sends an Announce of it", %{me: me} do
         event = remote_event!()

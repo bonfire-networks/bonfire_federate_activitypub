@@ -450,6 +450,10 @@ defmodule Bonfire.Federate.ActivityPub.BoundariesMRF do
         opts[:own_post_to_nobody] == true ->
           {:ok, filtered}
 
+        # stored to hold the object of what is sent inside another activity, and delivered to no one: nobody needs to be addressed. Set by our own code, never from what a server sends
+        opts[:is_local] && opts[:skip_delivery] == true ->
+          {:ok, filtered}
+
         opts[:is_local] && opts[:from_c2s] ->
           debug(
             activity,

@@ -1017,6 +1017,34 @@ if Bonfire.Common.Extend.extension_enabled?(:bonfire_gatherings) do
         assert_in_delta long, -3.68, 0.001
       end
 
+      test "that is invite-only by the poster's default also takes the poster's default of who can invite",
+           %{conn: conn, user: user} do
+        # both in one write: each starts from the settings the user has loaded
+        {:ok, _} =
+          Bonfire.Common.Settings.put(
+            [:bonfire_gatherings],
+            %{default_event_preset: "private", default_who_can_invite: "chain"},
+            current_user: user,
+            scope: :user
+          )
+
+        conn =
+          post_event(conn, user, %{
+            "type" => "Event",
+            "name" => "Secret Supper",
+            "startTime" => "2030-08-24T19:00:00Z",
+            # not public: invite only has no place on an event anyone can see
+            "to" => []
+          })
+
+        object_ap_id = with %{"id" => id} <- json_response(conn, 201)["object"], do: id
+        {:ok, object} = ActivityPub.Object.get_cached(ap_id: object_ap_id)
+        event = native_event!(object.pointer_id)
+
+        assert Bonfire.Boundaries.Presets.membership_slug(event) == "invite_only"
+        assert Bonfire.Gatherings.WhoCanInvite.get(event) == "chain"
+      end
+
       test "keeps comments closed when the client says so", %{conn: conn, user: user} do
         conn =
           post_event(conn, user, %{
