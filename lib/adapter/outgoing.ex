@@ -90,7 +90,14 @@ defmodule Bonfire.Federate.ActivityPub.Outgoing do
          %ActivityPub.Object{local: true, data: %{"id" => ap_id} = data} = ap_object,
          opts
        ) do
-    case Enum.reject(["interactionPolicy", "commentsEnabled"], &Map.has_key?(data, &1)) do
+    # a policy of `canAttend` alone (which a module may have added for an event) says nothing of what we state here, so the rest is still filled in beside it
+    missing =
+      Enum.reject(["interactionPolicy", "commentsEnabled"], fn
+        "interactionPolicy" -> policy_stated?(data["interactionPolicy"])
+        key -> Map.has_key?(data, key)
+      end)
+
+    case missing do
       [] ->
         activity
 
@@ -103,6 +110,13 @@ defmodule Bonfire.Federate.ActivityPub.Outgoing do
             Keyword.put(opts, :actor_id, data["attributedTo"] || activity.data["actor"])
           )
           |> Map.take(missing)
+          |> Map.update(
+            "interactionPolicy",
+            nil,
+            &Map.merge(&1, data["interactionPolicy"] || %{})
+          )
+          |> Enum.reject(fn {_key, value} -> is_nil(value) end)
+          |> Map.new()
 
         with true <- fill != %{},
              {:ok, _} <-
@@ -117,6 +131,10 @@ defmodule Bonfire.Federate.ActivityPub.Outgoing do
 
   defp maybe_fill_interaction_policy(activity, _subject, _local_object, _ap_object, _opts),
     do: activity
+
+  defp policy_stated?(%{} = policy), do: Map.drop(policy, ["canAttend"]) != %{}
+  defp policy_stated?(nil), do: false
+  defp policy_stated?(_), do: true
 
   defp existing_ap_object(local_object, opts) do
     local_id = Enums.id(local_object)

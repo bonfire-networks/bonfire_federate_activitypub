@@ -207,6 +207,38 @@ defmodule Bonfire.Federate.ActivityPub.PollTest do
     end
   end
 
+  describe "outgoing question update" do
+    test "an Update of a poll question sends the Question with its options, end time and policy" do
+      author = fake_user!()
+
+      {:ok, question} =
+        Bonfire.Poll.Fake.fake_question_with_choices(
+          %{},
+          [%{name: "yay"}, %{name: "nay"}],
+          current_user: author,
+          boundary: "public"
+        )
+
+      assert {:ok, %{data: created}} = ActivityPub.Object.get_cached(pointer: question)
+
+      assert {:ok, %{data: %{"type" => "Update"} = activity, object: %{data: object}}} =
+               Outgoing.maybe_federate(author, :update, question)
+
+      assert activity["actor"] == object["attributedTo"]
+      assert object["type"] == "Question"
+      assert object["id"] == Bonfire.Common.URIs.canonical_url(question, preload_if_needed: true)
+      assert object["id"] == created["id"]
+      assert is_binary(object["endTime"])
+      assert object["closed"] in [nil, false]
+      assert Enum.sort(Enum.map(object["oneOf"], & &1["name"])) == ["nay", "yay"]
+      assert Enum.all?(object["oneOf"], &(&1["type"] == "Note"))
+
+      assert ActivityPub.Config.public_uri() in List.wrap(object["to"])
+      assert is_map(object["interactionPolicy"]["canReply"])
+      assert List.wrap(activity["to"]) == List.wrap(object["to"])
+    end
+  end
+
   describe "as a reply" do
     test "an outgoing poll that replies to a post carries its inReplyTo" do
       author = fake_user!()

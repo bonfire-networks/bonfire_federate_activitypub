@@ -27,6 +27,9 @@ if Bonfire.Common.Extend.extension_enabled?(:bonfire_gatherings) do
         %{method: :get, url: "https://mocked.local/users/kip"} ->
           json(Simulate.actor_json("https://mocked.local/users/kip"))
 
+        %{method: :get, url: "https://friendica.local/profile/helpers"} ->
+          json(Simulate.actor_json("https://friendica.local/profile/helpers", "helpers"))
+
         %{method: :get, url: "https://mocked.local/.well-known/" <> _} ->
           %Tesla.Env{status: 404, body: ""}
 
@@ -529,6 +532,101 @@ if Bonfire.Common.Extend.extension_enabled?(:bonfire_gatherings) do
                  "online_address" => "https://meet.mobilizon.local/room",
                  "other" => "kept"
                }
+      end
+
+      defp gancio_event do
+        "../fixtures/gancio/event-place.json"
+        |> Path.expand(__DIR__)
+        |> File.read!()
+        |> Jason.decode!()
+        |> Map.put("id", "https://demo.gancio.org/federation/m/#{Needle.UID.generate()}")
+        # an author this module's mock can answer for
+        |> Map.put("attributedTo", @actor)
+      end
+
+      defp may?(user, verb, %Event{} = event), do: Bonfire.Boundaries.can?(user, verb, event)
+
+      test "an event with no joinMode, or a free one, may be joined by a local user" do
+        user = fake_user!()
+
+        assert {:ok, %Event{} = mobilizon} = receive_s2s(mobilizon_event())
+        assert may?(user, :join, mobilizon)
+
+        assert {:ok, %Event{} = gancio} = receive_s2s(gancio_event())
+        assert may?(user, :join, gancio)
+
+        assert {:ok, %Event{} = free} =
+                 mobilizon_event_with(%{"joinMode" => "free"}) |> receive_s2s()
+
+        assert may?(user, :join, free)
+      end
+
+      test "a joinMode of none, external or invite takes no join" do
+        user = fake_user!()
+
+        for mode <- ["external", "none", "invite"] do
+          assert {:ok, %Event{} = event} =
+                   mobilizon_event_with(%{"joinMode" => mode}) |> receive_s2s()
+
+          refute may?(user, :join, event), "for #{mode}"
+        end
+      end
+
+      test "a restricted joinMode takes a request, not a join" do
+        user = fake_user!()
+
+        assert {:ok, %Event{} = event} =
+                 mobilizon_event_with(%{"joinMode" => "restricted"}) |> receive_s2s()
+
+        assert may?(user, :request, event)
+        refute may?(user, :join, event)
+      end
+
+      test "an interactionPolicy.canAttend with automaticApproval takes a join, with manualApproval alone a request" do
+        user = fake_user!()
+
+        assert {:ok, %Event{} = automatic} =
+                 gancio_event()
+                 |> Map.put("interactionPolicy", %{
+                   "canAttend" => %{"automaticApproval" => @public}
+                 })
+                 |> receive_s2s()
+
+        assert may?(user, :join, automatic)
+
+        assert {:ok, %Event{} = manual} =
+                 gancio_event()
+                 |> Map.put("interactionPolicy", %{"canAttend" => %{"manualApproval" => @public}})
+                 |> receive_s2s()
+
+        assert may?(user, :request, manual)
+        refute may?(user, :join, manual)
+      end
+
+      test "an Update re-applies it" do
+        user = fake_user!()
+        id = "#{@actor}/objects/#{Needle.UID.generate()}"
+
+        assert {:ok, %Event{} = event} =
+                 receive_wrapped("Create", event_object(id, "open", "2030-06-01T17:00:00Z"))
+
+        assert may?(user, :join, event)
+
+        assert {:ok, _} =
+                 receive_wrapped(
+                   "Update",
+                   event_object(id, "open", "2030-06-01T17:00:00Z", %{"joinMode" => "none"})
+                 )
+
+        refute may?(user, :join, event)
+
+        assert {:ok, _} =
+                 receive_wrapped(
+                   "Update",
+                   event_object(id, "open", "2030-06-01T17:00:00Z", %{"joinMode" => "free"})
+                 )
+
+        assert may?(user, :join, event)
       end
 
       test "an Update changes the event, and leaves one" do

@@ -294,6 +294,21 @@ defmodule Bonfire.Federate.ActivityPub.Incoming do
                ),
              else: {:no_federation_module_match, "missing activity+object types"}
            ),
+         # an Undo is also routed by the type of what the undone activity was done to, as {"Undo", {"Join", "Group"}}, so that modules can each take the Undo of the same activity for their own kind of object
+         {:no_federation_module_match, _} <-
+           if(undone_key = undone_object_key(activity_type, object),
+             do:
+               handle_activity_with(
+                 Bonfire.Federate.ActivityPub.FederationModules.federation_module(
+                   {activity_type, undone_key}
+                 )
+                 |> info("AP attempt #1.1a - with Undo and the undone activity's object type"),
+                 subject,
+                 activity,
+                 object
+               ),
+             else: {:no_federation_module_match, "not an Undo of an activity with a known object"}
+           ),
          # e.g. an Add/Remove targeting a known collection type (featured, …) → route by
          # {activity_type, target_collection_type} so the owning module (e.g. Pins) handles it
          {:no_federation_module_match, _} <-
@@ -438,6 +453,32 @@ defmodule Bonfire.Federate.ActivityPub.Incoming do
 
   defp collection_target_type(_), do: nil
 
+  # `{type of the undone activity, type of its object}` for an `Undo`, from what we already hold (`get_cached`, never a fetch, as for `collection_target_type/1`): an object that is an actor (a group) is found as one
+  defp undone_object_key("Undo", %{data: %{"type" => undone_type, "object" => undone_object}})
+       when is_binary(undone_type) do
+    with ap_id when is_binary(ap_id) <- ActivityPub.Object.get_ap_id(undone_object),
+         type when is_binary(type) <- cached_type(ap_id) do
+      {undone_type, type}
+    else
+      _ -> nil
+    end
+  end
+
+  defp undone_object_key(_activity_type, _object), do: nil
+
+  defp cached_type(ap_id) do
+    case ActivityPub.Object.get_cached(ap_id: ap_id) do
+      {:ok, %{data: %{"type" => type}}} when is_binary(type) ->
+        type
+
+      _ ->
+        case ActivityPub.Actor.get_cached(ap_id: ap_id) do
+          {:ok, %{data: %{"type" => type}}} when is_binary(type) -> type
+          _ -> nil
+        end
+    end
+  end
+
   defp fetch_final_object(object_id, opts) do
     case ActivityPub.Federator.Fetcher.get_cached_or_fetch_object(
            object_id,
@@ -551,7 +592,8 @@ defmodule Bonfire.Federate.ActivityPub.Incoming do
 
   # the exists? check and the creation, which `handle_activity_with/4` runs under the AP id's lock
   defp create_unless_exists(ap_id, module, character, activity, object) do
-    if ap_id && Bonfire.Common.Needles.exists?(ap_id) do
+    # whether we hold the object at all, whoever may see it
+    if ap_id && Bonfire.Common.Needles.exists?(ap_id, skip_boundary_check: true) do
       warn(ap_id, "Already exists locally")
       Bonfire.Common.Needles.get(ap_id, skip_boundary_check: true)
     else

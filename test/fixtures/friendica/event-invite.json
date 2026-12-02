@@ -1,0 +1,42 @@
+{
+  "@context": [
+    "https://www.w3.org/ns/activitystreams",
+    "https://w3id.org/security/v1",
+    {
+      "ostatus": "http://ostatus.org#",
+      "vcard": "http://www.w3.org/2006/vcard/ns#",
+      "dfrn": "http://purl.org/macgirvin/dfrn/1.0/",
+      "diaspora": "https://diasporafoundation.org/ns/",
+      "litepub": "http://litepub.social/ns#",
+      "toot": "http://joinmastodon.org/ns#",
+      "sensitive": "as:sensitive",
+      "Hashtag": "as:Hashtag",
+      "conversation": "ostatus:conversation",
+      "directMessage": "litepub:directMessage"
+    }
+  ],
+  "id": "https://friendica.local/objects/7b1f3c52-9a40-4d0e-8c1e-5e2f0a9d6b11/Invite",
+  "type": "Invite",
+  "actor": "https://friendica.local/profile/helpers",
+  "published": "2026-11-20T10:15:00Z",
+  "to": ["https://www.w3.org/ns/activitystreams#Public"],
+  "cc": ["https://friendica.local/followers/helpers"],
+  "object": {
+    "id": "https://friendica.local/objects/7b1f3c52-9a40-4d0e-8c1e-5e2f0a9d6b11",
+    "type": "Event",
+    "name": "Garden birthday",
+    "content": "<p>Bring a dish to share.</p>",
+    "startTime": "2027-06-12T15:00:00Z",
+    "endTime": "2027-06-12T21:00:00Z",
+    "location": {
+      "type": "Place",
+      "name": "The allotment",
+      "address": "Plot 12, Mill Lane, Leeds"
+    },
+    "published": "2026-11-20T10:15:00Z",
+    "attributedTo": "https://friendica.local/profile/helpers",
+    "to": ["https://www.w3.org/ns/activitystreams#Public"],
+    "cc": ["https://friendica.local/followers/helpers"],
+    "url": "https://friendica.local/display/7b1f3c52-9a40-4d0e-8c1e-5e2f0a9d6b11"
+  }
+}

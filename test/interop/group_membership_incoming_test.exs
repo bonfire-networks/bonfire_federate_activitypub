@@ -426,6 +426,28 @@ defmodule Bonfire.Federate.ActivityPub.GroupMembershipIncomingTest do
     end
   end
 
+  # An `Undo` of a `Join` of a group is a `Leave`, and is not an answer to an event, whose module also claims `Undo` of a `Join`: routing looks at what the undone `Join` was of
+  describe "an incoming Undo of a Join of a group" do
+    test "removes the member, and publishes nothing into the group", %{
+      group: group,
+      group_ap_id: group_ap_id
+    } do
+      join = membership_activity("Join", group_ap_id)
+
+      assert {:ok, _} = Transformer.handle_incoming(join)
+      user = remote_user()
+      assert Categories.member?(user, group), "control: the Join made them a member"
+
+      undo = undo(join)
+      assert {:ok, _} = Transformer.handle_incoming(undo)
+
+      refute Categories.member?(user, group)
+
+      # what `APActivities` makes of an activity it takes (tagged and boosted into the group's feed) is a pointer on the stored activity
+      assert {:ok, %{pointer_id: nil}} = ActivityPub.Object.get_cached(ap_id: undo["id"])
+    end
+  end
+
   describe "an incoming Undo of a Follow, from a peer that does not (Lemmy-shaped)" do
     test "drops the membership too, since the follow is how they joined", %{
       group: group,

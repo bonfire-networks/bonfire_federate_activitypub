@@ -353,6 +353,47 @@ defmodule Bonfire.Federate.ActivityPub.Adapter do
 
   # NOTE: for anything already addressed at publish time (see `AdapterUtils.determine_recipients/4`, which puts boundary-granted recipients in `bto`/`bcc`), those recipients arrive here in `addressed_pointer_ids` and are excluded at the SQL level by `get_followers`, so the expensive `bonfire_boundaries_summary` grants query is skipped by the `followers != []` guard rather than being re-run.
   def external_followers_for_activity(actor, activity_data, addressed_pointer_ids \\ []) do
+    if rsvp_activity?(activity_data),
+      do: {:ok, []},
+      else: external_followers_from_boundaries(actor, activity_data, addressed_pointer_ids)
+  end
+
+  # an answer to an event goes to the organiser alone, which the activity already names: no boundary query for who else may see it
+  @rsvp_types ["Join", "Leave", "TentativeAccept"]
+  @rsvp_object_types ["Event", "Invite"]
+
+  defp rsvp_activity?(%{"type" => "Undo", "object" => undone}),
+    do: rsvp_activity?(undone_activity_data(undone))
+
+  defp rsvp_activity?(%{"type" => type, "object" => object}) when type in @rsvp_types,
+    do: rsvp_object_type(object) in @rsvp_object_types
+
+  defp rsvp_activity?(_), do: false
+
+  # an `Undo` names what it undoes by id, or embeds it
+  defp undone_activity_data(%{} = data), do: data
+
+  defp undone_activity_data(id) when is_binary(id) do
+    case ActivityPub.Object.get_cached(ap_id: id) do
+      {:ok, %{data: data}} -> data
+      _ -> nil
+    end
+  end
+
+  defp undone_activity_data(_), do: nil
+
+  defp rsvp_object_type(%{"type" => type}), do: type
+
+  defp rsvp_object_type(id) when is_binary(id) do
+    case ActivityPub.Object.get_cached(ap_id: id) do
+      {:ok, %{data: %{"type" => type}}} -> type
+      _ -> nil
+    end
+  end
+
+  defp rsvp_object_type(_), do: nil
+
+  defp external_followers_from_boundaries(actor, activity_data, addressed_pointer_ids) do
     with ap_object when is_binary(ap_object) <-
            e(activity_data, "object", "id", nil) || e(activity_data, "object", nil),
          {:ok, object} <-

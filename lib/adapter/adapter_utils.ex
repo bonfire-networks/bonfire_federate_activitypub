@@ -2454,6 +2454,82 @@ defmodule Bonfire.Federate.ActivityPub.AdapterUtils do
     |> Enums.maybe_put("audience", recipients[:audience])
   end
 
+  @doc """
+  Builds the params an outgoing object type hands to `ActivityPub.create/1` or `ActivityPub.update/1`, through the steps every post-like type repeats: recipients (`determine_recipients/4`), the `Note` content (`Bonfire.Social.PostContents.ap_prepare_object_note/7`), media (`Bonfire.Files.ap_merge_media/3`), the interaction policy (`ap_prepare_outgoing_interaction_policy/3`) and addressing (`put_addressing/2`).
+
+  What is specific to the type goes in `type_fun`, called as `type_fun.(note, context)` once the content and media are in, and returning `{object, extra_params}`: the AP object reshaped (its own type and fields, its `id`) and a map of further params to merge in (eg. `published`, `context`). `context` is `%{actor: ..., context: ..., reply_to: ..., recipients: ...}`. The interaction policy is merged into the object after `type_fun`, and the addressing is put last.
+
+  `subject` is the Bonfire character the object is published by, and `object` has to be preloaded as the steps above need it (`:post_content`, `:media`, `:replied`...). Returns `{:ok, params}`, or the error of looking up the actor.
+
+  Options:
+
+    * `:actor` — the `ActivityPub.Actor` of `subject`, when the caller already has it (looked up otherwise)
+    * `:content_subject` — what the content and the interaction policy are prepared for in place of `subject` (default `subject`)
+    * `:recipients_opts` — options for `determine_recipients/4` (`:cc`, `:verb`)
+
+  Lives here, rather than in a module of its own, since it only composes functions of this module and its siblings' callers already reach for it.
+  """
+  def ap_build_outgoing_object(subject, verb, object, type_fun, opts \\ [])
+      when is_function(type_fun, 2) do
+    is_public = Bonfire.Boundaries.object_public?(object)
+
+    %{mentions: mentions} =
+      recipients = determine_recipients(subject, object, is_public, opts[:recipients_opts] || [])
+
+    content_subject = opts[:content_subject] || subject
+
+    interaction_policy =
+      ap_prepare_outgoing_interaction_policy(content_subject, object,
+        mentioned_characters: recipients[:mentioned_characters]
+      )
+
+    with {:ok, actor} <-
+           if(opts[:actor],
+             do: {:ok, opts[:actor]},
+             else: ActivityPub.Actor.get_cached(pointer: subject)
+           ),
+         # TODO: add a followers-only preset?
+         {context, reply_to} <- Bonfire.Social.Threads.ap_prepare_context_and_reply_to(object) do
+      note =
+        Bonfire.Social.PostContents.ap_prepare_object_note(
+          content_subject,
+          verb,
+          object,
+          actor,
+          mentions,
+          context,
+          reply_to
+        )
+        |> then(
+          &maybe_apply(
+            Bonfire.Files,
+            :ap_merge_media,
+            [&1, e(object, :media, nil), [audience: recipients[:audience]]],
+            fallback_return: &1
+          )
+        )
+
+      {typed_object, extra_params} =
+        type_fun.(note, %{
+          actor: actor,
+          context: context,
+          reply_to: reply_to,
+          recipients: recipients
+        })
+
+      # to/cc/bcc/audience, on the activity and the object, in one place
+      {:ok,
+       %{
+         pointer: uid!(object),
+         local: true,
+         actor: actor,
+         object: Map.merge(typed_object, interaction_policy)
+       }
+       |> Map.merge(extra_params)
+       |> put_addressing(recipients)}
+    end
+  end
+
   # FEP-1b12 marks belonging with `audience` naming the group, which is what every threadiverse implementation reads to decide a post is a group's. Derived from the same place a reply's group comes from, so "which group is this in" has one answer across incoming and outgoing.
   # Returns a bare ap_id or nil, NOT a list. Lemmy types `audience` as `Option<ObjectId<ApubCommunity>>` on both its `Note` and `Page`, and unlike `to`/`cc` it has no `deserialize_one_or_many`, so an array is rejected outright: a live post into a real community answered `400 data did not match any variant of untagged enum AnnouncableActivities` until this was scalar.
   # Every capture we hold sends a bare string too.
