@@ -52,6 +52,13 @@ if Bonfire.Common.Extend.extension_enabled?(:bonfire_gatherings) do
       organiser = fake_user!()
       {:ok, organiser_actor} = ActivityPub.Actor.get_cached(pointer: organiser)
 
+      # the client says nothing of who may attend, so the person's default event preset does: anyone may
+      {:ok, _} =
+        Bonfire.Common.Settings.put([:bonfire_gatherings, :default_event_preset], "open",
+          current_user: organiser,
+          scope: :user
+        )
+
       conn =
         build_conn()
         |> assign(:current_user, organiser)
@@ -263,6 +270,103 @@ if Bonfire.Common.Extend.extension_enabled?(:bonfire_gatherings) do
 
         assert nil == RSVPs.my_answer(remote, event)
         assert %{going: 0, interested: 0} = RSVPs.counts(event)
+      end
+    end
+
+    describe "an event for local people only" do
+      test "takes no Join from a person elsewhere: no answer, no count, no Accept", %{
+        organiser_actor: organiser_actor,
+        event: event,
+        event_ap_id: event_ap_id
+      } do
+        :ok =
+          Bonfire.Boundaries.Dimensions.apply_membership(event, "local:members",
+            skip_boundary_check: true
+          )
+
+        receive!(mobilizon_join(event_ap_id, organiser_actor.ap_id))
+
+        assert nil == RSVPs.my_answer(remote_user!(@mobilizon_person), event)
+        assert %{going: 0, interested: 0} = RSVPs.counts(event)
+        assert [] = accepts_sent(organiser_actor)
+      end
+    end
+
+    describe "an event to ask to attend" do
+      setup %{event: event} do
+        :ok =
+          Bonfire.Boundaries.Dimensions.apply_membership(event, "on_request",
+            skip_boundary_check: true
+          )
+
+        :ok
+      end
+
+      defp join_verb, do: Bonfire.Boundaries.Verbs.get_id!(:join)
+
+      test "takes a Join as a request: no answer, no count, no Accept, and the organiser is told",
+           %{
+             organiser: organiser,
+             organiser_actor: organiser_actor,
+             event: event,
+             event_ap_id: event_ap_id
+           } do
+        receive!(mobilizon_join(event_ap_id, organiser_actor.ap_id))
+        remote = remote_user!(@mobilizon_person)
+
+        assert Bonfire.Social.Requests.requested?(remote, join_verb(), event)
+        assert nil == RSVPs.my_answer(remote, event)
+        assert %{going: 0, interested: 0} = RSVPs.counts(event)
+        assert [] = accepts_sent(organiser_actor)
+        assert Enum.any?(notifications(organiser), &(&1.activity.subject_id == remote.id))
+      end
+
+      test "is answered with an Accept to the joiner alone once the organiser accepts the request, which records them as going",
+           %{
+             organiser: organiser,
+             organiser_actor: organiser_actor,
+             event: event,
+             event_ap_id: event_ap_id
+           } do
+        receive!(mobilizon_join(event_ap_id, organiser_actor.ap_id))
+        remote = remote_user!(@mobilizon_person)
+
+        {:ok, request} =
+          Bonfire.Social.Requests.get(remote, join_verb(), event, skip_boundary_check: true)
+
+        assert {:ok, _} = Bonfire.Social.Graph.Follows.accept(request.id, current_user: organiser)
+
+        assert :going = RSVPs.my_answer(remote, event)
+        assert %{going: 1, interested: 0} = RSVPs.counts(event)
+
+        assert [%{data: data} = accept] =
+                 Enum.filter(
+                   accepts_sent(organiser_actor),
+                   &(object_actor(&1) == @mobilizon_person)
+                 )
+
+        assert data["to"] == [@mobilizon_person]
+        refute @public in (List.wrap(data["to"]) ++ List.wrap(data["cc"]))
+        assert hosts_delivered_to(organiser_actor, accept) == ["mobilizon.local"]
+      end
+
+      test "sends nothing when the organiser declines the request", %{
+        organiser: organiser,
+        organiser_actor: organiser_actor,
+        event: event,
+        event_ap_id: event_ap_id
+      } do
+        receive!(mobilizon_join(event_ap_id, organiser_actor.ap_id))
+        remote = remote_user!(@mobilizon_person)
+
+        {:ok, request} =
+          Bonfire.Social.Requests.get(remote, join_verb(), event, skip_boundary_check: true)
+
+        assert {:ok, _} = Bonfire.Social.Graph.Follows.ignore(request.id, current_user: organiser)
+
+        refute Bonfire.Social.Requests.requested?(remote, join_verb(), event)
+        assert nil == RSVPs.my_answer(remote, event)
+        assert [] = accepts_sent(organiser_actor)
       end
     end
 

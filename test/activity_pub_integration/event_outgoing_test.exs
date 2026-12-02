@@ -91,9 +91,15 @@ if Bonfire.Common.Extend.extension_enabled?(:bonfire_gatherings) do
       )
     end
 
-    defp create!(user, attrs \\ event_attrs(), boundary \\ "public") do
+    # `membership` is who may attend, a slug of the membership dimension, which what the event says of taking answers is read from
+    defp create!(user, attrs \\ event_attrs(), boundary \\ "public", membership \\ "open") do
       assert {:ok, event} =
-               Events.create(current_user: user, event_attrs: attrs, boundary: boundary)
+               Events.create(
+                 current_user: user,
+                 event_attrs: attrs,
+                 boundary: boundary,
+                 membership: membership
+               )
 
       event
     end
@@ -203,6 +209,75 @@ if Bonfire.Common.Extend.extension_enabled?(:bonfire_gatherings) do
         refute Map.has_key?(data, "externalParticipationUrl")
 
         assert @public in List.wrap(data["to"])
+      end
+
+      test "says how it takes answers from who may attend it: `open` is free to join, with automatic approval for its audience",
+           %{me: me} do
+        data = object!(create!(me, event_attrs(), "public", "open"))
+
+        assert data["joinMode"] == "free"
+        assert data["interactionPolicy"]["canAttend"] == %{"automaticApproval" => [@public]}
+      end
+
+      test "says how it takes answers from who may attend it: `on_request` is restricted, with manual approval for its audience",
+           %{me: me} do
+        data = object!(create!(me, event_attrs(), "public", "on_request"))
+
+        assert data["joinMode"] == "restricted"
+        assert data["interactionPolicy"]["canAttend"] == %{"manualApproval" => [@public]}
+      end
+
+      # an event only invited people or local people may attend is not sent to anyone, so what it would say is read from the document builder
+      test "what an event says of taking answers, from who may attend it: `invite_only` is by invitation, with no one approved, and `local:members` approves only its author" do
+        data = Events.with_attendance(%{"to" => [@public]}, "invite_only")
+
+        assert data["joinMode"] == "invite"
+        assert data["interactionPolicy"]["canAttend"] == %{}
+
+        data =
+          Events.with_attendance(
+            %{"to" => [@public], "attributedTo" => "https://me.local/users/me"},
+            "local:members"
+          )
+
+        assert data["joinMode"] == "invite"
+
+        assert data["interactionPolicy"]["canAttend"] ==
+                 %{"automaticApproval" => ["https://me.local/users/me"]}
+
+        assert %{"joinMode" => "restricted", "interactionPolicy" => %{"canAttend" => approval}} =
+                 Events.with_attendance(%{"to" => [@mentioned]}, "on_request")
+
+        assert approval == %{"manualApproval" => [@mentioned]}
+
+        assert Events.with_attendance(
+                 %{"externalParticipationUrl" => "https://t.example"},
+                 "open"
+               ) ==
+                 %{"externalParticipationUrl" => "https://t.example", "joinMode" => "external"}
+      end
+
+      test "a `local:members` event federates as `invite`, approving only its author", %{
+        me: me,
+        me_actor: me_actor
+      } do
+        # public, as an event only local people see is not sent to anyone
+        data = object!(create!(me, event_attrs(), "public", "local:members"))
+
+        assert data["joinMode"] == "invite"
+
+        assert data["interactionPolicy"]["canAttend"] == %{
+                 "automaticApproval" => [me_actor.ap_id]
+               }
+      end
+
+      test "the membership is applied to the event before it is sent, and is the event's own", %{
+        me: me
+      } do
+        event = create!(me, event_attrs(), "public", "on_request")
+
+        assert Bonfire.Boundaries.Presets.membership_slug(event) == "on_request"
+        refute Bonfire.Boundaries.can?(fake_user!(), :join, event)
       end
 
       test "with an external participation URL is `external`, with no canAttend", %{me: me} do

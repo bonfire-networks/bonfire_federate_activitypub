@@ -3,6 +3,7 @@ defmodule Bonfire.Federate.ActivityPub.EmojiReactIntegrationTest do
   # https://github.com/bonfire-networks/bonfire-app/issues/1199): reactions go out as `EmojiReact`
   # (FEP-c0e0), and a remote custom emoji keeps its image
   use Bonfire.Federate.ActivityPub.DataCase
+
   # the `:todo` tests are the RED baseline for re-enabling emoji reactions, parked until then (team-docs/plans/emoji-reactions.md)
 
   import Bonfire.Files.Simulation
@@ -21,7 +22,11 @@ defmodule Bonfire.Federate.ActivityPub.EmojiReactIntegrationTest do
         json(Simulate.actor_json(@remote_actor))
 
       %{method: :get, url: @remote_emoji_url} ->
-        %Tesla.Env{status: 200, body: File.read!(icon_file().path), headers: [{"content-type", "image/png"}]}
+        %Tesla.Env{
+          status: 200,
+          body: File.read!(icon_file().path),
+          headers: [{"content-type", "image/png"}]
+        }
 
       %{method: :get} ->
         %Tesla.Env{status: 404, body: ""}
@@ -63,7 +68,9 @@ defmodule Bonfire.Federate.ActivityPub.EmojiReactIntegrationTest do
         Bonfire.Files.EmojiUploader.add_emoji(me, icon_file(), "test custom emoji", ":test:")
 
       me = current_user(context)
-      %{id: media_id} = Bonfire.Common.Settings.get([:custom_emoji, ":test:"], nil, me) |> Map.new()
+
+      %{id: media_id} =
+        Bonfire.Common.Settings.get([:custom_emoji, ":test:"], nil, me) |> Map.new()
 
       {:ok, like} = Likes.like(me, post, reaction_emoji: media_id)
 
