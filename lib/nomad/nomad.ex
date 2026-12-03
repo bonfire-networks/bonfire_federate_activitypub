@@ -30,8 +30,8 @@ defmodule Bonfire.Federate.ActivityPub.Nomad do
   @doc "Runs the function or call the context gave for this transport, with the args."
   @callback run(given :: term(), args :: list()) :: term()
 
-  # a transport may only read so far (the Mastodon API one), and then runs nothing
-  @optional_callbacks run: 2
+  # a transport may only read so far (the Mastodon API one), and then runs nothing; and one may only run, without reading (the GraphQL ones, whose schema finds things by id, not by URI), which `module/4` refuses as not supported
+  @optional_callbacks run: 2, resolve: 2, find_post: 2
 
   @doc "Something by its URI, as the server knows it: what it holds already, else fetched."
   @callback resolve(uri :: String.t(), opts :: keyword()) :: {:ok, term()} | {:error, term()}

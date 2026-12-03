@@ -57,4 +57,24 @@ defmodule Bonfire.Federate.ActivityPub.GroupPageRedirectTest do
 
     assert redirect_of("/group/#{group.id}") == "https://elsewhere.local/c/mirrored"
   end
+
+  # NOTE: keep the logged phrase out of the test name, as the suite logs each test's name and `capture_log` would match it
+  test "a page that names no object is served as HTML, with no redirect and no warning about an unclassified object" do
+    account = fake_account!()
+    me = fake_user!(account)
+
+    log =
+      ExUnit.CaptureLog.capture_log(fn ->
+        conn =
+          conn(user: me, account: account)
+          |> put_req_header("accept", "application/activity+json")
+          |> get("/settings")
+
+        # the positive first: the page itself is served
+        assert html_response(conn, 200) =~ "Settings"
+        refute conn.halted
+      end)
+
+    refute log =~ "object could not be " <> "classified"
+  end
 end
