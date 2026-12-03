@@ -363,7 +363,7 @@ defmodule Bonfire.Federate.ActivityPub.Outgoing do
   end
 
   defp prepare_and_queue(_subject, verb, object, _, _) do
-    err("Unrecognised object for AP publisher", [verb, object])
+    err([verb, object], "Unrecognised object for AP publisher")
   end
 
   def preparation_error(error, [_subject, verb, object]) do

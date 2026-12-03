@@ -64,7 +64,7 @@ defmodule Bonfire.Federate.ActivityPub.FederationModules do
 
       other ->
         {:ok, other}
-    end || {:error, :not_found}
+    end
   end
 
   def federation_module(query, modules) when is_atom(query) do
@@ -75,7 +75,7 @@ defmodule Bonfire.Federate.ActivityPub.FederationModules do
 
       other ->
         {:ok, other}
-    end || {:error, :not_found}
+    end
   end
 
   def federation_module(query, modules)
