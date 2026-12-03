@@ -705,12 +705,16 @@ defmodule Bonfire.Federate.ActivityPub.Adapter do
           location: e(data["location"], "name", nil),
           icon_id:
             AdapterUtils.maybe_create_icon_object(
-              Bonfire.Files.Media.extract_ap_icon_url(data["icon"]),
+              maybe_apply(Bonfire.Files.Media, :extract_ap_icon_url, [data["icon"]],
+                fallback_return: nil
+              ),
               character
             ),
           image_id:
             AdapterUtils.maybe_create_banner_object(
-              Bonfire.Files.Media.extract_ap_icon_url(data["image"]),
+              maybe_apply(Bonfire.Files.Media, :extract_ap_icon_url, [data["image"]],
+                fallback_return: nil
+              ),
               character
             )
         },

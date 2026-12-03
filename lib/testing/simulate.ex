@@ -156,8 +156,6 @@ defmodule Bonfire.Federate.ActivityPub.Simulate do
   - `banner: true` — break the banner (image) URL
   """
   def break_user_images!(user, opts \\ [avatar: true, banner: true]) do
-    import Ecto.Query
-
     user = Bonfire.Common.Repo.preload(user, profile: [:icon, :image])
     profile = e(user, :profile, nil)
 
@@ -165,10 +163,10 @@ defmodule Bonfire.Federate.ActivityPub.Simulate do
       icon_id = e(profile, :icon_id, nil) || e(profile, :icon, :id, nil)
 
       if icon_id do
-        Bonfire.Common.Repo.update_all(
-          from(m in Bonfire.Files.Media, where: m.id == ^icon_id),
-          set: [path: "https://this-domain-does-not-exist-404.example/avatar.png"]
-        )
+        Bonfire.Common.Utils.maybe_apply(Bonfire.Files.Media, :update_by, [
+          [id: icon_id],
+          [path: "https://this-domain-does-not-exist-404.example/avatar.png"]
+        ])
       end
     end
 
@@ -176,10 +174,10 @@ defmodule Bonfire.Federate.ActivityPub.Simulate do
       image_id = e(profile, :image_id, nil) || e(profile, :image, :id, nil)
 
       if image_id do
-        Bonfire.Common.Repo.update_all(
-          from(m in Bonfire.Files.Media, where: m.id == ^image_id),
-          set: [path: "https://this-domain-does-not-exist-404.example/banner.png"]
-        )
+        Bonfire.Common.Utils.maybe_apply(Bonfire.Files.Media, :update_by, [
+          [id: image_id],
+          [path: "https://this-domain-does-not-exist-404.example/banner.png"]
+        ])
       end
     end
 

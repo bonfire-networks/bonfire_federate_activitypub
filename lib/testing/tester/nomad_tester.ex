@@ -142,6 +142,7 @@ if Application.compile_env(:bonfire, :env) in [:test, :dev] do
 
     def found_post(post) do
       post = repo().maybe_preload(post, [:post_content, :sensitive, :media])
+      files_media = maybe_module(Bonfire.Files.Media)
 
       %{
         content: e(post, :post_content, :html_body, nil),
@@ -153,7 +154,10 @@ if Application.compile_env(:bonfire, :env) in [:test, :dev] do
           |> Enum.reject(&is_nil/1),
         media:
           for media <- List.wrap(e(post, :media, [])) do
-            %{alt: Bonfire.Files.Media.media_alt(media, false), url: e(media, :path, nil)}
+            %{
+              alt: files_media && files_media.media_alt(media, false),
+              url: e(media, :path, nil)
+            }
           end,
         sensitive: e(post, :sensitive, :is_sensitive, nil) == true
       }

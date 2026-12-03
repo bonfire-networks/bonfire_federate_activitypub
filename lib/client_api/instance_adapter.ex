@@ -58,8 +58,14 @@ defmodule Bonfire.API.MastoCompatible.InstanceAdapter do
         "media_attachments" => %{
           # the types built at boot from the tools found, as the uploaders accept them
           "supported_mime_types" => Config.get_ext(:bonfire_files, :all_allowed_media_types, []),
-          "image_size_limit" => Bonfire.Files.ImageUploader.max_file_size(),
-          "video_size_limit" => Bonfire.Files.VideoUploader.max_file_size(),
+          "image_size_limit" =>
+            Bonfire.Common.Utils.maybe_apply(Bonfire.Files.ImageUploader, :max_file_size, [],
+              fallback_return: nil
+            ),
+          "video_size_limit" =>
+            Bonfire.Common.Utils.maybe_apply(Bonfire.Files.VideoUploader, :max_file_size, [],
+              fallback_return: nil
+            ),
           "image_matrix_limit" => @image_matrix_limit,
           "video_matrix_limit" => @video_matrix_limit,
           "video_frame_rate_limit" => @video_frame_rate_limit

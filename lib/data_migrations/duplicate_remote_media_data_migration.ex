@@ -14,23 +14,12 @@ defmodule Bonfire.Federate.ActivityPub.DataMigrations.DuplicateRemoteMedia do
 
   @impl DataMigration
   def base_query do
-    # each copy but the earliest of its AP id: a window over the media that hold one, rather than a lookup of the others for each
-    numbered =
-      from(m in Bonfire.Files.Media,
-        where: not is_nil(fragment("?->'json_ld'->>'id'", m.metadata)),
-        select: %{
-          id: m.id,
-          ap_id: fragment("?->'json_ld'->>'id'", m.metadata),
-          copy:
-            fragment(
-              "row_number() OVER (PARTITION BY ?->'json_ld'->>'id' ORDER BY ?)",
-              m.metadata,
-              m.id
-            )
-        }
-      )
-
-    from(c in subquery(numbered), where: c.copy > 1, select: %{id: c.id, ap_id: c.ap_id})
+    # each copy but the earliest of its AP id
+    maybe_apply(Bonfire.Files.Media.Queries, :duplicate_remote_copies, [],
+      # without the files extension there are no copies: a query that selects nothing
+      fallback_return:
+        from(p in Bonfire.Data.ActivityPub.Peered, where: false, select: %{id: p.id, ap_id: p.id})
+    )
   end
 
   @impl DataMigration
@@ -80,7 +69,8 @@ defmodule Bonfire.Federate.ActivityPub.DataMigrations.DuplicateRemoteMedia do
   end
 
   defp remove_copy(%{id: id}, repo) do
-    with {:ok, media} <- Bonfire.Files.Media.one(id: id),
+    with files_media when not is_nil(files_media) <- maybe_module(Bonfire.Files.Media),
+         {:ok, media} <- files_media.one(id: id),
          # its activities, `Peered` and mixins; someone else's, so deleted here only, nothing sent
          {:ok, _} <-
            Bonfire.Social.Objects.do_delete(media,
@@ -98,15 +88,8 @@ defmodule Bonfire.Federate.ActivityPub.DataMigrations.DuplicateRemoteMedia do
   # the copy kept is what its AP id leads to: the `Peered` URL a later `Update` finds it by (`AdapterUtils.pointer_id_from_ap_object/1`), and the AP row, if there is one
   defp lead_to_earliest(ap_id, repo) do
     # `repo` is the one given to `migrate/2`, not `repo/0`: that is `Ecto.Migration`'s, which needs the migration's own process, and this runs in the runner's task when async
-    with [earliest_id | _] <-
-           repo.all(
-             from(m in Bonfire.Files.Media,
-               where: fragment("?->'json_ld'->>'id'", m.metadata) == ^ap_id,
-               order_by: [asc: m.id],
-               limit: 1,
-               select: m.id
-             )
-           ) do
+    with queries when not is_nil(queries) <- maybe_module(Bonfire.Files.Media.Queries),
+         [earliest_id | _] <- repo.all(queries.earliest_id_by_ap_id(ap_id)) do
       Bonfire.Federate.ActivityPub.Peered.save_canonical_uri(earliest_id, ap_id, type: :object)
 
       with {:ok, %ActivityPub.Object{pointer_id: pointer_id} = ap_object}

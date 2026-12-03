@@ -299,6 +299,8 @@ defmodule Bonfire.Federate.ActivityPub.Instances do
     end
   end
 
+  def instance_allowlisted?(_, _opts), do: false
+
   # prefer an instance circle pre-resolved for the whole recipient set (`opts[:resolved]`, built by
   # `BoundariesMRF.filter/2` or `Bonfire.Federate.ActivityPub.filter_federation_allowed/2`), falling back to a single `get_instance_circle/1` query when absent. `:none` there means the host was looked up and has no circle
   defp instance_circle_for(host, opts) do
@@ -308,8 +310,6 @@ defmodule Bonfire.Federate.ActivityPub.Instances do
       circle -> {:ok, circle}
     end
   end
-
-  def instance_allowlisted?(_, _opts), do: false
 
   # `opts` as for `Bonfire.Boundaries.Allowlist.allow/2`: `current_user:` for their own list, plus `scope: :instance_wide` for the instance's, or `skip_boundary_check: true` where nobody acts
   def add_to_allowlist(host_or_peer, opts \\ [])

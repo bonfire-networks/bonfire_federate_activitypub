@@ -186,8 +186,9 @@ defmodule Bonfire.Federate.ActivityPub.Import.OutboxOps do
           url = e(actor, if(kind == :icon, do: "icon", else: "image"), "url", nil),
           path = is_binary(staged_dir) && staged_attachment_path(staged_dir, %{"url" => url}),
           is_binary(path) do
-        with {:ok, media} <-
-               Bonfire.Files.upload(uploader, user, path, %{client_name: Path.basename(path)}) do
+        with files when not is_nil(files) <- Bonfire.Common.Extend.maybe_module(Bonfire.Files),
+             {:ok, media} <-
+               files.upload(uploader, user, path, %{client_name: Path.basename(path)}) do
           Bonfire.Me.Profiles.set_profile_image(kind, user, media)
         end
       end
@@ -454,11 +455,13 @@ defmodule Bonfire.Federate.ActivityPub.Import.OutboxOps do
 
   # an archive's own copy of each picture, attached to the post it came with. The copy wins over the origin's, which may be gone, so the post was inserted without it (a path isn't a URL `ap_receive_attachments` takes)
   defp maybe_attach_staged_media(user, post, %{} = object, media_dir) when is_binary(media_dir) do
-    for attachment <- List.wrap(object["attachment"]),
-        path = staged_attachment_path(media_dir, attachment),
-        is_binary(path) do
-      Bonfire.Files.ap_receive_local_attachment({user, post}, path, attachment)
-      |> debug("attached staged media")
+    if files = Bonfire.Common.Extend.maybe_module(Bonfire.Files) do
+      for attachment <- List.wrap(object["attachment"]),
+          path = staged_attachment_path(media_dir, attachment),
+          is_binary(path) do
+        files.ap_receive_local_attachment({user, post}, path, attachment)
+        |> debug("attached staged media")
+      end
     end
   end
 

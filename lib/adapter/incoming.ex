@@ -567,29 +567,6 @@ defmodule Bonfire.Federate.ActivityPub.Incoming do
     )
   end
 
-  # for activities that create new objects we need to take into account the date, and save canonical url/update pointer
-  # This should not be done if the object is local, i. e. local actor as the object of a follow
-  # Creates the local object only if none exists yet for the AP id, else returns the existing one. Two jobs can ingest the same object at once (eg. a Note's `Create` from its author's inbox delivery, and a relay's `Announce` of it, which resolves the Note before the first job has linked it): both would pass the exists? check before either commits, and each create a Post. So the check and the creation run under a lock on the AP id, and the job that waited finds the Post the other created.
-  defp handle_activity_with(
-         {:ok, module},
-         character,
-         %{data: %{"type" => verb}} = activity,
-         object
-       )
-       when is_atom(module) and not is_nil(module) and
-              (verb in @creation_verbs or
-                 is_in(verb, :supported_intransitive_types) == true) do
-    ap_obj_id = e(object, :data, "id", nil)
-    ap_activity_id = e(activity, :data, "id", nil)
-    ap_id = ap_obj_id || ap_activity_id
-
-    lock_id = if(ap_id, do: {__MODULE__, :ingest, ap_id})
-
-    Utils.with_lock(lock_id, fn ->
-      create_unless_exists(ap_id, module, character, activity, object)
-    end)
-  end
-
   # the exists? check and the creation, which `handle_activity_with/4` runs under the AP id's lock
   defp create_unless_exists(ap_id, module, character, activity, object) do
     # whether we hold the object at all, whoever may see it
@@ -760,6 +737,29 @@ defmodule Bonfire.Federate.ActivityPub.Incoming do
        else: :delivered
   end
 
+  # for activities that create new objects we need to take into account the date, and save canonical url/update pointer
+  # This should not be done if the object is local, i. e. local actor as the object of a follow
+  # Creates the local object only if none exists yet for the AP id, else returns the existing one. Two jobs can ingest the same object at once (eg. a Note's `Create` from its author's inbox delivery, and a relay's `Announce` of it, which resolves the Note before the first job has linked it): both would pass the exists? check before either commits, and each create a Post. So the check and the creation run under a lock on the AP id, and the job that waited finds the Post the other created.
+  defp handle_activity_with(
+         {:ok, module},
+         character,
+         %{data: %{"type" => verb}} = activity,
+         object
+       )
+       when is_atom(module) and not is_nil(module) and
+              (verb in @creation_verbs or
+                 is_in(verb, :supported_intransitive_types) == true) do
+    ap_obj_id = e(object, :data, "id", nil)
+    ap_activity_id = e(activity, :data, "id", nil)
+    ap_id = ap_obj_id || ap_activity_id
+
+    lock_id = if(ap_id, do: {__MODULE__, :ingest, ap_id})
+
+    Utils.with_lock(lock_id, fn ->
+      create_unless_exists(ap_id, module, character, activity, object)
+    end)
+  end
+
   defp handle_activity_with(
          {:ok, module},
          character,
@@ -885,6 +885,17 @@ defmodule Bonfire.Federate.ActivityPub.Incoming do
     |> announce_if_accepted(announce_target, activity)
   end
 
+  # defp handle_activity_with(_module, {:error, _}, activity, _) do
+  #   no_federation_module_match("AP - could not find local character for the actor", activity)
+  # end
+
+  defp handle_activity_with(module, _actor, _activity, _object) do
+    warn(module, "AP - no match in handle_activity_with")
+    # error(activity, "AP - no module defined to handle_activity_with activity")
+    # error(object, "AP - no module defined to handle_activity_with object")
+    {:no_federation_module_match, :ignore}
+  end
+
   # A group we host announces what happens in it (`AdapterUtils.group_announce_target_of_activity/1` says which activities and for what), whatever the object's type, so each type's module does not have to remember to. Only once the module accepted the activity: a stranger's `Update` or `Delete`, or a moderator the group refuses, is turned down and must not be announced as the group's. What "accepted" returns differs by module (a struct, a count, a status), so any `{:ok, _}` that is not a skip counts.
   defp announce_if_accepted({:ok, accepted} = result, announce_target, activity)
        when accepted not in [:skip, :skipped, :none, :ignore] do
@@ -919,17 +930,6 @@ defmodule Bonfire.Federate.ActivityPub.Incoming do
       [{:ok, pointable_object_id}, character, e(object, :data, %{}), opts],
       fallback_return: nil
     )
-  end
-
-  # defp handle_activity_with(_module, {:error, _}, activity, _) do
-  #   no_federation_module_match("AP - could not find local character for the actor", activity)
-  # end
-
-  defp handle_activity_with(module, _actor, _activity, _object) do
-    warn(module, "AP - no match in handle_activity_with")
-    # error(activity, "AP - no module defined to handle_activity_with activity")
-    # error(object, "AP - no module defined to handle_activity_with object")
-    {:no_federation_module_match, :ignore}
   end
 
   # A `Create` received from elsewhere is applied only when its actor is one of the owners of the object it creates: someone else's `Create` can not make a post that is theirs of something another actor owns. An object that names no owner (or an actor, whose `attributedTo` names its moderators) is for the rules about objects with no author, and one of ours (`local`) is not received. A mismatch needs an explicit allowance (`foreign_owner_allowed?/2`).

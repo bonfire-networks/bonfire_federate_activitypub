@@ -1669,6 +1669,15 @@ defmodule Bonfire.Federate.ActivityPub.AdapterUtils do
     |> Map.merge(category_kind_declarations(group, dims))
   end
 
+  # Any other actor declares only the follow rule, the one boundary of its own a Person states on the wire. Skipped for a remote actor, whose own instance is the authority on it and whose local boundaries here answer a different question.
+  defp actor_declarations(character, _type) do
+    if is_local?(character) do
+      %{"manuallyApprovesFollowers" => manually_approves_followers?(character)}
+    else
+      %{}
+    end
+  end
+
   # A TOPIC is followed rather than joined, and belongs to a group: it names that group with FEP-9b2b's `broader` and its scheme (`inScheme`), declares the group's membership as its own only when that parent has one (its members are who may take part), and says nothing about joining (no `openness`, no `acceptsJoins`)
   # TODO: a topic's `broader` (and the `members` it declares) may name a parent group kept off the fediverse, which then shows up by name: leave the parent out when the AP routes would not serve it (`Adapter.federate_actor?/3` with the parent as `by_actor`)
   defp category_kind_declarations(%{type: :topic} = topic, _dims) do
@@ -1726,15 +1735,6 @@ defmodule Bonfire.Federate.ActivityPub.AdapterUtils do
     case ActivityPub.Actor.get_cached(pointer: parent) do
       {:ok, %{ap_id: parent_ap_id}} -> parent_ap_id
       _ -> nil
-    end
-  end
-
-  # Any other actor declares only the follow rule, the one boundary of its own a Person states on the wire. Skipped for a remote actor, whose own instance is the authority on it and whose local boundaries here answer a different question.
-  defp actor_declarations(character, _type) do
-    if is_local?(character) do
-      %{"manuallyApprovesFollowers" => manually_approves_followers?(character)}
-    else
-      %{}
     end
   end
 
@@ -2106,14 +2106,18 @@ defmodule Bonfire.Federate.ActivityPub.AdapterUtils do
       # do this after the transaction, in case of timeouts downloading the images
       icon_id =
         maybe_create_icon_object(
-          Bonfire.Files.Media.extract_ap_icon_url(actor.data["icon"]),
+          maybe_apply(Bonfire.Files.Media, :extract_ap_icon_url, [actor.data["icon"]],
+            fallback_return: nil
+          ),
           user_etc
         )
 
       # |> debug
       banner_id =
         maybe_create_image_object(
-          Bonfire.Files.Media.extract_ap_icon_url(actor.data["image"]),
+          maybe_apply(Bonfire.Files.Media, :extract_ap_icon_url, [actor.data["image"]],
+            fallback_return: nil
+          ),
           user_etc
         )
 
@@ -2143,6 +2147,31 @@ defmodule Bonfire.Federate.ActivityPub.AdapterUtils do
     end
   end
 
+  def create_remote_actor(%{ap_id: ap_id}) when is_binary(ap_id),
+    do: create_remote_actor(ap_id)
+
+  def create_remote_actor(%{"id" => ap_id}) when is_binary(ap_id),
+    do: create_remote_actor(ap_id)
+
+  def create_remote_actor(ap_id) when is_binary(ap_id) do
+    case ActivityPub.Object.get_cached!(ap_id: ap_id) do
+      %ActivityPub.Object{} = object ->
+        object
+
+      _ ->
+        ActivityPub.Object.normalize(ap_id)
+    end
+    #  |> debug
+    |> create_remote_actor()
+  end
+
+  # def create_remote_actor(%{pointer_id: pointer_id}) when is_binary(pointer_id), do: ActivityPub.Object.get_cached!(pointer: pointer_id) |> create_remote_actor()
+  def create_remote_actor(%ActivityPub.Object{} = object),
+    do:
+      ActivityPub.Actor.format_remote_actor(object)
+      |> debug("cfa")
+      |> create_remote_actor()
+
   @doc """
   Maps a remote actor's `discoverable` and `indexable` properties onto the same user settings
   that local signup writes, and returns the updated user.
@@ -2170,31 +2199,6 @@ defmodule Bonfire.Federate.ActivityPub.AdapterUtils do
   # only an explicit opt-out writes a setting: absent or affirmative properties return `nil` so the local defaults stand, and remote actor creation (a hot path) doesn't do a settings write each time
   defp opted_out?(value) when value in ["false", false, "no"], do: true
   defp opted_out?(_), do: nil
-
-  def create_remote_actor(%{ap_id: ap_id}) when is_binary(ap_id),
-    do: create_remote_actor(ap_id)
-
-  def create_remote_actor(%{"id" => ap_id}) when is_binary(ap_id),
-    do: create_remote_actor(ap_id)
-
-  def create_remote_actor(ap_id) when is_binary(ap_id) do
-    case ActivityPub.Object.get_cached!(ap_id: ap_id) do
-      %ActivityPub.Object{} = object ->
-        object
-
-      _ ->
-        ActivityPub.Object.normalize(ap_id)
-    end
-    #  |> debug
-    |> create_remote_actor()
-  end
-
-  # def create_remote_actor(%{pointer_id: pointer_id}) when is_binary(pointer_id), do: ActivityPub.Object.get_cached!(pointer: pointer_id) |> create_remote_actor()
-  def create_remote_actor(%ActivityPub.Object{} = object),
-    do:
-      ActivityPub.Actor.format_remote_actor(object)
-      |> debug("cfa")
-      |> create_remote_actor()
 
   # Another request can make the same actor while this one does (eg. two signed fetches at once from someone we haven't met, each fetching the signer to get their key). Both find no character, and the character's unique username lets only one insert through: ours waits on it, then fails and rolls back, or, if the other one committed between the two checks in `create_remote_actor/1`, the handle is already taken. Either way the actor exists, so it is read back and returned as if made here. Only when it is the same actor, the one whose `Peered` holds this AP id: a different actor holding the handle (or one it folds to) stays an error, as does any other failure.
   defp maybe_made_by_another_request(actor, reason) do
@@ -3070,8 +3074,9 @@ defmodule Bonfire.Federate.ActivityPub.AdapterUtils do
   defp maybe_upload(adapter, url, %{} = actor) do
     debug(url)
 
-    with {:ok, %{id: id}} <-
-           Bonfire.Files.save_url_as_media(
+    with files when not is_nil(files) <- maybe_module(Bonfire.Files),
+         {:ok, %{id: id}} <-
+           files.save_url_as_media(
              actor,
              url,
              %{},
@@ -3552,14 +3557,6 @@ defmodule Bonfire.Federate.ActivityPub.AdapterUtils do
     end
   end
 
-  # the resolved subject flows into boundarised queries (`subject_ids_with_locality`), which
-  # classify locality WITHOUT fetching — so preload `:peered` at this binding (superset: the
-  # subject can be a User, Character, etc — pruned per schema)
-  defp preload_character_locality({:ok, character}),
-    do: {:ok, repo().maybe_preload(character, [:peered, character: [:peered]], prune: true)}
-
-  defp preload_character_locality(other), do: other
-
   def activity_character(%{"object" => object}) do
     activity_character(object)
   end
@@ -3585,6 +3582,14 @@ defmodule Bonfire.Federate.ActivityPub.AdapterUtils do
     error(actor, "AP - could not find an actor in the activity or object")
     {:ok, get_or_create_service_character()}
   end
+
+  # the resolved subject flows into boundarised queries (`subject_ids_with_locality`), which
+  # classify locality WITHOUT fetching — so preload `:peered` at this binding (superset: the
+  # subject can be a User, Character, etc — pruned per schema)
+  defp preload_character_locality({:ok, character}),
+    do: {:ok, repo().maybe_preload(character, [:peered, character: [:peered]], prune: true)}
+
+  defp preload_character_locality(other), do: other
 
   @doc """
   Resolve a URI, @handle, or bare domain to an actor or instance circle without adding it anywhere.
