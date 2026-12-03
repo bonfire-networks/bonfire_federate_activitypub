@@ -374,7 +374,7 @@ defmodule Bonfire.Federate.ActivityPub.BoundariesMRF do
     local_author_ids =
       local_author_ids
       |> Enum.map(fn
-        {ap_id, id} ->
+        {_ap_id, id} ->
           id
 
         # |> uid()

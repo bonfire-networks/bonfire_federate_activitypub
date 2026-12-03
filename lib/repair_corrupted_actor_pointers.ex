@@ -15,7 +15,6 @@ defmodule Bonfire.Federate.ActivityPub.RepairCorruptedActorPointers do
     unique and a character with several actor rows would otherwise have them all claim its id.
   """
 
-  import Ecto.Query
   alias Bonfire.Common.Repo
 
   @doc "Repairs both shapes in `repo`: a migration passes its own repo, so it repairs the database being migrated (e.g. a second instance's)."

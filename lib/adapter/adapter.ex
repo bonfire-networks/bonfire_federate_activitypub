@@ -5,7 +5,6 @@ defmodule Bonfire.Federate.ActivityPub.Adapter do
   """
 
   alias Bonfire.Federate.ActivityPub.AdapterUtils
-  alias Bonfire.Federate.ActivityPub.BoundariesMRF
   import AdapterUtils, only: [log: 1]
 
   use Bonfire.Common.Utils
@@ -608,9 +607,8 @@ defmodule Bonfire.Federate.ActivityPub.Adapter do
   defp prepare_local_actor_params(user_etc, params) do
     data = e(params, :data, nil) || params
 
-    character_module =
-      AdapterUtils.character_module(user_etc)
-      |> debug("character_module")
+    AdapterUtils.character_module(user_etc)
+    |> debug("character_module")
 
     key_packages = e(params, :key_packages, nil) || e(data, "keyPackages", nil)
 
@@ -816,13 +814,13 @@ defmodule Bonfire.Federate.ActivityPub.Adapter do
   def get_redirect_url(%{username: username}) when is_binary(username),
     do: get_url_by_username(username)
 
-  def get_redirect_url(%{pointer: %{id: id} = pointable}),
+  def get_redirect_url(%{pointer: %{id: _id} = pointable}),
     do: URIs.path(pointable)
 
   def get_redirect_url(%{pointer_id: id}) when is_binary(id),
     do: URIs.path(id)
 
-  def get_redirect_url(%{object: %{id: id} = object}),
+  def get_redirect_url(%{object: %{id: _id} = object}),
     do: get_redirect_url(object)
 
   def get_redirect_url(%{data: %{"object" => object}}) when not is_nil(object) do

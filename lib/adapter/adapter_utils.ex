@@ -14,7 +14,6 @@ defmodule Bonfire.Federate.ActivityPub.AdapterUtils do
   alias Ecto.Association.NotLoaded
   alias Bonfire.Federate.ActivityPub.Adapter
   alias Bonfire.Federate.ActivityPub.Incoming
-  require Logger
   import Untangle
 
   # TODO: refactor, clean up, and split into more logical modules
@@ -812,7 +811,7 @@ defmodule Bonfire.Federate.ActivityPub.AdapterUtils do
   def all_activity_recipients(
         activity_data,
         object_data \\ nil,
-        fields \\ [:to, :bto, :cc, :bcc, :audience]
+        _fields \\ [:to, :bto, :cc, :bcc, :audience]
       ) do
     (all_object_recipients(activity_data) ++
        if(object_data, do: all_object_recipients(object_data), else: []))

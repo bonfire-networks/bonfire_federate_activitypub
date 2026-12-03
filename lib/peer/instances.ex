@@ -11,7 +11,6 @@ defmodule Bonfire.Federate.ActivityPub.Instances do
   alias Bonfire.Data.ActivityPub.Peer
   alias Bonfire.Common.Utils
   alias Bonfire.Common.URIs
-  alias Bonfire.Common.Extend
   alias Bonfire.Common.Types
 
   @doc "Counts all known federated instances."

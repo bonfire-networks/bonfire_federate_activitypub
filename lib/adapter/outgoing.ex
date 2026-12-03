@@ -7,7 +7,6 @@ defmodule Bonfire.Federate.ActivityPub.Outgoing do
   use Bonfire.Common.Config
   import ActivityPub.Config, only: [is_in: 2]
   alias Bonfire.Federate.ActivityPub.AdapterUtils
-  alias Bonfire.Federate.ActivityPub.BoundariesMRF
   alias Bonfire.Common
   alias Common.Utils
   alias Common.Enums
@@ -456,7 +455,7 @@ defmodule Bonfire.Federate.ActivityPub.Outgoing do
   end
 
   # delete anything else
-  defp push_delete(_other, subject, %{id: id} = thing, opts) do
+  defp push_delete(_other, subject, %{id: id}, opts) do
     with %{} = subject <- ActivityPub.Actor.get_cached!(pointer: subject),
          %{} = object <-
            (opts[:ap_object] ||
@@ -576,7 +575,7 @@ defmodule Bonfire.Federate.ActivityPub.Outgoing do
   end
 
   @doc "A group we host refusing a moderation activity (a `Lock`, a ban's `Block`, a removal's `Delete`) from someone elsewhere tells them, with a `Reject` of it from the group, so their instance takes back what it applied on their side (`Bonfire.Social.Moderations.refuse_applied/3` there). Nothing for a group we only mirror, whose origin answers, nor for an activity of our own."
-  def send_reject(%{} = subject, %{local: false, data: data} = activity) do
+  def send_reject(%{} = subject, %{local: false, data: data}) do
     with {:ok, %{local: true} = actor} <- ActivityPub.Actor.get_cached(pointer: subject),
          {:ok, reject} <-
            ActivityPub.reject(%{

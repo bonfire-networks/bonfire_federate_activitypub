@@ -17,7 +17,12 @@ defmodule Bonfire.API.MastoCompatible.InstanceAdapter do
   @poll_max_expiration 31_536_000
 
   defp main(base_uri) do
-    app_name = Bonfire.Application.name_and_flavour() |> String.capitalize()
+    app = Bonfire.Common.Extend.maybe_module(Bonfire.Application)
+
+    app_name =
+      ((app && app.name_and_flavour()) || "bonfire")
+      |> String.capitalize()
+
     # instance = Application.get_env(:activity_pub, :instance)
     base_url = Bonfire.Common.URIs.base_url(base_uri)
 
@@ -34,9 +39,8 @@ defmodule Bonfire.API.MastoCompatible.InstanceAdapter do
       # TODO
       "approval_required" => false,
       "uri" => base_url,
-      "version" =>
-        "2.7.2 (compatible; Akkoma 3.9.3; #{app_name} #{Bonfire.Application.version()})",
-      "source_url" => Bonfire.Application.repository(),
+      "version" => "2.7.2 (compatible; Akkoma 3.9.3; #{app_name} #{app && app.version()})",
+      "source_url" => app && app.repository(),
       # non-standard
       "federating" => !!ActivityPub.Config.federating?(),
       "configuration" => %{

@@ -248,7 +248,7 @@ if Application.compile_env(:bonfire, :env) in [:test, :dev] do
       %{group: group, remote_post_id: remote_post_id, post_url: post_url}
     end
 
-    defp fetch_moderators(actor, opts) do
+    defp fetch_moderators(actor, _opts) do
       case e(actor, :data, "attributedTo", nil) do
         url when is_binary(url) ->
           IO.puts("fetching moderators collection: #{url}")
