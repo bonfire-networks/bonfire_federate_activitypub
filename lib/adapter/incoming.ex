@@ -509,7 +509,7 @@ defmodule Bonfire.Federate.ActivityPub.Incoming do
       )
 
   # does the document declare a type listed in `APActivities`' `handle_object_types`, i.e. one we store whole as an APActivity instead of mapping onto a native type? Asks the module directly rather than the registry, which is cached and so would not see a config change
-  defp handled_as_ap_activity?(object_type, fallback_module \\ fallback_federation_module()) do
+  defp handled_as_ap_activity?(object_type, fallback_module) do
     claimed =
       maybe_apply(fallback_module, :federation_module, [], fallback_return: [])
       |> List.wrap()

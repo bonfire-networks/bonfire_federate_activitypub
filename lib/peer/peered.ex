@@ -183,7 +183,7 @@ defmodule Bonfire.Federate.ActivityPub.Peered do
     get_or_create(canonical_uri, Keyword.put(opts, :id, id))
   end
 
-  defp get_or_create(canonical_uri, opts \\ []) when is_binary(canonical_uri) do
+  defp get_or_create(canonical_uri, opts) when is_binary(canonical_uri) do
     base_url = Bonfire.Common.URIs.base_url()
 
     # only create Peer for remote instances

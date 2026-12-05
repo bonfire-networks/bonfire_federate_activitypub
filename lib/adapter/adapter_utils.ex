@@ -49,28 +49,12 @@ defmodule Bonfire.Federate.ActivityPub.AdapterUtils do
       System.get_env("AP_BASE_PATH", "/pub")
   end
 
-  @doc """
-  Actors an activity names that might own a collection it targets: its `actor`, plus everyone it addresses.
-
-  The owner of a collection is whoever DECLARES it, which need not be the activity's actor: a moderator adding another moderator acts on the COMMUNITY's collection, and names the community in `cc`. So these are candidates only, never an answer: what identifies an owner is that actor's own data pointing at the target, which a caller has to check.
-  """
   @doc "The id of the collection an activity targets, whether it arrived as a bare URL or was already fetched into an object by `Incoming.receive_activity/1`."
   def collection_target_id(%{"target" => target}), do: collection_target_id(target)
   def collection_target_id(target) when is_binary(target), do: target
   def collection_target_id(%{} = target), do: e(target, "id", nil) || e(target, :data, "id", nil)
   def collection_target_id(_), do: nil
 
-  @doc """
-  The LOCAL groups or topics an incoming object says it belongs to, in the order it named them.
-
-  Only for ones we HOST, where this is the whole signal. For a group we FOLLOW, belonging comes from that group's own `Announce`, and it must keep coming from there: a remote naming someone else's group proves nothing. Here the group is ours, so the claim is addressed to the one authority that can settle it, and settling it is what our `Announce` then publishes.
-
-  `audience` is read first because FEP-1b12 marks belonging with it, then `to` and `cc`, which is where Lemmy reads addressing and where our own outgoing posts also name the group. Both the object and the activity are searched, since Friendica puts `audience` only on the `Create` while Lemmy puts it on both.
-
-  Returns a LIST because `audience` may name several: a post can belong to more than one taxonomy, each announcing it to its own followers.
-
-  A REPLY that names nothing falls back to the group of the thread it is answering. That is the only route a microblog reply has, since Mastodon, Akkoma, GoToSocial and the Misskey family send `Create{Note}` with no `audience` at all, and it is the same rule our own replies follow outgoing. Only consulted when the addressing named nothing, so the threadiverse case (where the group IS named) costs no extra lookup.
-  """
   @doc """
   Our mirror of a remote group, given its ap_id, or nil. Only one we already hold, since this is called with ids that arrive in deliveries, and looking one up must never make us fetch an actor someone named.
 
@@ -125,6 +109,17 @@ defmodule Bonfire.Federate.ActivityPub.AdapterUtils do
     |> repo().all()
   end
 
+  @doc """
+  The LOCAL groups or topics an incoming object says it belongs to, in the order it named them.
+
+  Only for ones we HOST, where this is the whole signal. For a group we FOLLOW, belonging comes from that group's own `Announce`, and it must keep coming from there: a remote naming someone else's group proves nothing. Here the group is ours, so the claim is addressed to the one authority that can settle it, and settling it is what our `Announce` then publishes.
+
+  `audience` is read first because FEP-1b12 marks belonging with it, then `to` and `cc`, which is where Lemmy reads addressing and where our own outgoing posts also name the group. Both the object and the activity are searched, since Friendica puts `audience` only on the `Create` while Lemmy puts it on both.
+
+  Returns a LIST because `audience` may name several: a post can belong to more than one taxonomy, each announcing it to its own followers.
+
+  A REPLY that names nothing falls back to the group of the thread it is answering. That is the only route a microblog reply has, since Mastodon, Akkoma, GoToSocial and the Misskey family send `Create{Note}` with no `audience` at all, and it is the same rule our own replies follow outgoing. Only consulted when the addressing named nothing, so the threadiverse case (where the group IS named) costs no extra lookup.
+  """
   def local_group_audiences(activity_data, object_data \\ %{}) do
     case addressed_local_categories(activity_data, object_data) do
       [] -> List.wrap(group_of_thread(object_data["inReplyTo"]))
@@ -207,6 +202,11 @@ defmodule Bonfire.Federate.ActivityPub.AdapterUtils do
     end
   end
 
+  @doc """
+  Actors an activity names that might own a collection it targets: its `actor`, plus everyone it addresses.
+
+  The owner of a collection is whoever DECLARES it, which need not be the activity's actor: a moderator adding another moderator acts on the COMMUNITY's collection, and names the community in `cc`. So these are candidates only, never an answer: what identifies an owner is that actor's own data pointing at the target, which a caller has to check.
+  """
   def collection_owner_candidates(data) do
     ([e(data, "actor", "id", nil) || e(data, "actor", nil)] ++
        List.wrap(data["cc"]) ++ List.wrap(data["to"]) ++ List.wrap(data["audience"]))

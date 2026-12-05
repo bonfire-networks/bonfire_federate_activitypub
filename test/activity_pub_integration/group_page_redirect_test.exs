@@ -59,7 +59,7 @@ defmodule Bonfire.Federate.ActivityPub.GroupPageRedirectTest do
   end
 
   # NOTE: keep the logged phrase out of the test name, as the suite logs each test's name and `capture_log` would match it
-  test "a page that names no object is served as HTML, with no redirect and no warning about an unclassified object" do
+  test "a page that names no object is refused as not acceptable, with no redirect and no warning about an unclassified object" do
     account = fake_account!()
     me = fake_user!(account)
 
@@ -70,11 +70,61 @@ defmodule Bonfire.Federate.ActivityPub.GroupPageRedirectTest do
           |> put_req_header("accept", "application/activity+json")
           |> get("/settings")
 
-        # the positive first: the page itself is served
-        assert html_response(conn, 200) =~ "Settings"
-        refute conn.halted
+        assert conn.status == 406
+        assert conn.halted
       end)
 
     refute log =~ "object could not be " <> "classified"
+  end
+
+  describe "an ActivityPub request for an HTML page that is no object" do
+    for accept <- [
+          "application/activity+json",
+          ~s(application/ld+json; profile="https://www.w3.org/ns/activitystreams")
+        ] do
+      test "gets 406, not a login redirect, for a page behind login (#{accept})" do
+        conn =
+          build_conn()
+          |> put_req_header("accept", unquote(accept))
+          |> get("/settings")
+
+        assert conn.status == 406
+        refute redirected_to_login?(conn)
+      end
+
+      test "gets 406 for a public page (#{accept})" do
+        conn =
+          build_conn()
+          |> put_req_header("accept", unquote(accept))
+          |> get("/about")
+
+        assert conn.status == 406
+      end
+    end
+
+    test "still goes to the object's id when the page names one" do
+      post =
+        Bonfire.Posts.Fake.fake_post!(fake_user!(), "public", %{post_content: %{html_body: "hi"}})
+
+      assert redirect_of("/discussion/#{post.id}") =~ "/pub/objects/#{post.id}"
+    end
+
+    test "is not touched when the client prefers HTML" do
+      html_accept =
+        "text/html,application/xhtml+xml,application/xml;q=0.9,application/activity+json;q=0.8"
+
+      assert build_conn()
+             |> put_req_header("accept", html_accept)
+             |> get("/about")
+             |> html_response(200)
+
+      conn = build_conn() |> put_req_header("accept", html_accept) |> get("/settings")
+      assert redirected_to_login?(conn)
+    end
+  end
+
+  defp redirected_to_login?(conn) do
+    conn.status in [301, 302, 303] and
+      Plug.Conn.get_resp_header(conn, "location") |> List.first() |> to_string() =~ "/login"
   end
 end
