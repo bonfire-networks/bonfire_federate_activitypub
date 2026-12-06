@@ -2457,6 +2457,15 @@ defmodule Bonfire.Federate.ActivityPub.AdapterUtils do
     |> Enums.maybe_put("audience", recipients[:audience])
   end
 
+  @doc "Who an outgoing object is published as: `subject`, else the object's creator (or the activity's subject), with the actor type and locality loaded, which the interaction policy and canonical URLs need. Returns nil when there is none."
+  def ap_outgoing_subject(subject, object) do
+    (subject ||
+       e(object, :created, :creator, nil) ||
+       e(object, :created, :creator_id, nil) || e(object, :activity, :subject, nil) ||
+       e(object, :activity, :subject_id, nil))
+    |> repo().maybe_preload([:shared_user, character: [:peered]], prune: true)
+  end
+
   @doc """
   Builds the params an outgoing object type hands to `ActivityPub.create/1` or `ActivityPub.update/1`, through the steps every post-like type repeats: recipients (`determine_recipients/4`), the `Note` content (`Bonfire.Social.PostContents.ap_prepare_object_note/7`), media (`Bonfire.Files.ap_merge_media/3`), the interaction policy (`ap_prepare_outgoing_interaction_policy/3`) and addressing (`put_addressing/2`).
 

@@ -64,6 +64,33 @@ defmodule Bonfire.Federate.ActivityPub.FederationModeTest do
     end
   end
 
+  describe "Bonfire.Social.federating?/1 for a remote subject" do
+    test "follows the instance setting, without reading the remote user's settings" do
+      Tesla.Mock.mock(fn
+        %{method: :get, url: "https://mocked.local/users/karen"} ->
+          Tesla.Mock.json(
+            Bonfire.Federate.ActivityPub.Simulate.actor_json("https://mocked.local/users/karen")
+          )
+      end)
+
+      {:ok, _} = ActivityPub.Actor.get_cached_or_fetch(ap_id: "https://mocked.local/users/karen")
+      {:ok, remote} = Bonfire.Me.Users.by_ap_id("https://mocked.local/users/karen")
+
+      Process.put(:federating, true)
+      assert Bonfire.Social.federating?(remote) == true
+
+      Process.put(:federating, false)
+      assert Bonfire.Social.federating?(remote) == false
+    end
+
+    test "a local user's own setting still applies" do
+      Process.put(:federating, true)
+      me = fake_user!()
+      me = current_user(Settings.put([:activity_pub, :user_federating], false, current_user: me))
+      assert Bonfire.Social.federating?(me) == false
+    end
+  end
+
   describe "set_allowlist_only/2" do
     test "sets instance to allowlist-only mode via Process override" do
       Process.put(:federating, :allowlist_only)

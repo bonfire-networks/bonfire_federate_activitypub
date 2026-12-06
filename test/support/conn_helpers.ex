@@ -1,5 +1,4 @@
 defmodule Bonfire.Federate.ActivityPub.Test.ConnHelpers do
-  require Phoenix.ConnTest
   alias Phoenix.ConnTest
   alias Phoenix.Controller
 

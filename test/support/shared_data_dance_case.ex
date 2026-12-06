@@ -1,6 +1,5 @@
 defmodule Bonfire.Federate.ActivityPub.SharedDataDanceCase do
   use ExUnit.CaseTemplate
-  import Tesla.Mock
   import Untangle
   import ExUnit.Assertions
   import Bonfire.UI.Common.Testing.Helpers
