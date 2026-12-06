@@ -143,14 +143,24 @@ defmodule Bonfire.Federate.ActivityPub.ActorIntegrationTest do
     end
   end
 
-  # a page that names no actor or object, other than the root, has nothing to send the fetch to, so it gets the page as HTML rather than a 500
-  test "a page with no actor or object, fetched with an ActivityPub `Accept`, gives the page as HTML" do
+  # a page that names no actor or object, other than the root, has nothing to send the fetch to: a client that asks first for JSON gets the page as HTML
+  test "a page with no actor or object, fetched with an `Accept` that starts with `application/json`, gives the page as HTML" do
+    conn =
+      build_conn()
+      |> put_req_header("accept", "application/json, application/activity+json")
+      |> get("/about")
+
+    assert html_response(conn, 200) =~ "<html"
+  end
+
+  # ...and a client that asks only for ActivityPub gets a 406, not the page as HTML, nor a 500
+  test "a page with no actor or object, fetched with an ActivityPub `Accept`, is not acceptable" do
     conn =
       build_conn()
       |> put_req_header("accept", "application/activity+json")
       |> get("/about")
 
-    assert html_response(conn, 200) =~ "<html"
+    assert conn.status == 406
   end
 
   # an instance may require signatures (as demo.bonfire.cafe does) and Lemmy before 1.0 doesn't sign its fetches, so the actor the root sends it to must be readable unsigned

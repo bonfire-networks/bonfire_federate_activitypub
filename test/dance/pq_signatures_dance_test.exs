@@ -24,18 +24,21 @@ defmodule Bonfire.Federate.ActivityPub.Dance.PQSignaturesTest do
   # OTP has ML-DSA only when the OpenSSL it was built against does (3.5 or later). The tag only when it lacks it: `--exclude skip` excludes on the tag being there, whatever its value.
   if :mldsa87 not in :crypto.supports(:public_keys), do: @moduletag(:skip)
 
-  # {name, A's ML-DSA level, the algorithms A knows B verifies, the alg A signs with (nil: RSA)}
+  # {name, A's ML-DSA level, the algorithms A knows B verifies, the alg A signs with (nil: RSA), A's `http_signature_algs: [prefer: …]`}
   @deliveries [
     {"ML-DSA-44 to a host that verifies every level", "ml-dsa-44",
-     ["ml-dsa-44", "ml-dsa-65", "ml-dsa-87"], "ml-dsa-44"},
+     ["ml-dsa-44", "ml-dsa-65", "ml-dsa-87"], "ml-dsa-44", []},
     {"ML-DSA-65 to a host that verifies every level", "ml-dsa-65",
-     ["ml-dsa-44", "ml-dsa-65", "ml-dsa-87"], "ml-dsa-65"},
+     ["ml-dsa-44", "ml-dsa-65", "ml-dsa-87"], "ml-dsa-65", []},
     {"ML-DSA-87 to a host that verifies every level", "ml-dsa-87",
-     ["ml-dsa-44", "ml-dsa-65", "ml-dsa-87"], "ml-dsa-87"},
-    {"a higher level than ours, the only one the host verifies", "ml-dsa-44", ["ml-dsa-65"],
-     "ml-dsa-65"},
-    {"Ed25519 to a host that verifies only Ed25519", "ml-dsa-44", ["ed25519"], "ed25519"},
-    {"RSA to a host whose algorithms we don't know", "ml-dsa-44", [], nil}
+     ["ml-dsa-44", "ml-dsa-65", "ml-dsa-87"], "ml-dsa-87", []},
+    {"a level after ours, the only one the host verifies", "ml-dsa-44", ["ml-dsa-65"],
+     "ml-dsa-65", []},
+    {"Ed25519, preferred, to a host that verifies only Ed25519", "ml-dsa-44", ["ed25519"],
+     "ed25519", ["ed25519"]},
+    {"RSA to a host that verifies only Ed25519, which is not signed with by default", "ml-dsa-44",
+     ["ed25519"], nil, []},
+    {"RSA to a host whose algorithms we don't know", "ml-dsa-44", [], nil, []}
   ]
 
   setup context do
@@ -73,8 +76,9 @@ defmodule Bonfire.Federate.ActivityPub.Dance.PQSignaturesTest do
   end
 
   # A's level, and what A knows B verifies; and B starts knowing nothing of what A signs with
-  defp given(context, level, algs) do
+  defp given(context, level, algs, prefer \\ []) do
     Application.put_env(:activity_pub, :pq_signature_level, level)
+    Application.put_env(:activity_pub, :http_signature_algs, prefer: prefer, disabled: [])
 
     Instances.put_host_cache(context.remote_host, :signature_format, :rfc9421)
     Instances.delete_host_cache(context.remote_host, :signature_algs)
@@ -164,14 +168,15 @@ defmodule Bonfire.Federate.ActivityPub.Dance.PQSignaturesTest do
     {authenticated, verified}
   end
 
-  for {name, level, algs, alg} <- @deliveries do
+  for {name, level, algs, alg, prefer} <- @deliveries do
     @tag :test_instance
     @tag level: level
     @tag algs: algs
     @tag alg: alg
+    @tag prefer: prefer
     test "a post signed with #{name} is verified by the other instance", context do
       remote_follows(context, context[:local][:canonical_url])
-      given(context, context[:level], context[:algs])
+      given(context, context[:level], context[:algs], context[:prefer])
       report_verifications()
 
       url = publish_public(context[:local][:user], "signed with #{unquote(name)}")

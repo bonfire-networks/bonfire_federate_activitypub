@@ -9,6 +9,7 @@ defmodule Bonfire.Federate.ActivityPub.HTTPSignatureCoverageTest do
   @moduletag :federation
 
   import Tesla.Mock
+  import ActivityPub.Test.Helpers, only: [clear_config: 2]
 
   alias ActivityPub.Tests.ObanHelpers
 
@@ -537,6 +538,124 @@ defmodule Bonfire.Federate.ActivityPub.HTTPSignatureCoverageTest do
 
       assert held?(note_id),
              "a delivery signed with a key added since we stored the sender was not taken"
+    end
+  end
+
+  # `http_signature_algs: [disabled: …]`: an algorithm an advisory discourages can be refused by config, without a release. The per-algorithm controls above show each one is taken by default.
+  describe "an algorithm disabled in config" do
+    test "an RFC 9421 delivery signed with Ed25519 is not taken", ctx do
+      clear_config([:http_signature_algs], prefer: [], disabled: ["ed25519"])
+      {note_id, body} = create(ctx.signer, ctx.n)
+
+      deliver_9421(ctx, body, @nodebb_components, System.os_time(:second), "ed25519")
+
+      refute held?(note_id), "a delivery signed with a disabled Ed25519 key was taken"
+    end
+
+    if length(@mldsa_levels) == 3 do
+      test "an RFC 9421 delivery signed at a disabled ML-DSA level is not taken, and one at another level is",
+           ctx do
+        clear_config([:http_signature_algs], prefer: [], disabled: ["ml-dsa-44"])
+        {note_id, body} = create(ctx.signer, ctx.n)
+
+        deliver_9421(ctx, body, @nodebb_components, System.os_time(:second), "ml-dsa-44")
+
+        refute held?(note_id), "a delivery signed at a disabled ML-DSA level was taken"
+
+        {note_id, body} = create(ctx.signer, ctx.n)
+        deliver_9421(ctx, body, @nodebb_components, System.os_time(:second), "ml-dsa-65")
+
+        assert held?(note_id), "a delivery at a level still enabled was not taken"
+      end
+    end
+
+    test "a cavage delivery signed with RSA is not taken when RSA is disabled", ctx do
+      clear_config([:http_signature_algs], prefer: [], disabled: ["rsa-v1_5-sha256"])
+      {note_id, body} = create(ctx.signer, ctx.n)
+
+      deliver(
+        ctx,
+        body,
+        [{"host", @host}, {"date", http_date()}, {"digest", digest(body)}],
+        ["(request-target)", "host", "date", "digest"]
+      )
+
+      refute held?(note_id), "a delivery signed with a disabled RSA key was taken"
+    end
+  end
+
+  # CID 1.0: `authentication` lists the keys an actor authenticates (signs HTTP requests) with, embedded or by reference to a map elsewhere in the document (§2.2.4). A key that no verification relationship names can't be used.
+  describe "RFC 9421 signed with a key the sender names in `authentication`" do
+    # a sender whose only Ed25519 key is placed by `place`, which gets the key's Multikey and gives the actor's verification relationships
+    defp sender_placing_key(ctx, name, place) do
+      signer = "https://#{name}#{ctx.n}.local/users/sam"
+      {ed_public, ed_private} = :crypto.generate_key(:eddsa, :ed25519)
+
+      key = %{
+        "id" => signer <> "#auth-key",
+        "type" => "Multikey",
+        "controller" => signer,
+        "publicKeyMultibase" =>
+          ActivityPub.Safety.Multibase.encode(
+            ActivityPub.Safety.Multibase.encode_varint(0xED) <> ed_public,
+            :base58btc
+          )
+      }
+
+      actor =
+        ctx.actor
+        |> Map.delete("assertionMethod")
+        |> Map.put("id", signer)
+        |> Map.merge(place.(key))
+
+      mock(fn
+        %{method: :get, url: ^signer} -> json(actor)
+        %{method: :get} -> %Tesla.Env{status: 404, body: ""}
+        %{method: :post} -> %Tesla.Env{status: 202, body: ""}
+      end)
+
+      {:ok, _} = ActivityPub.Actor.get_cached_or_fetch(ap_id: signer)
+
+      %{
+        ctx
+        | signer: signer,
+          keys: %{
+            "ed25519" =>
+              {{:ed_pri, :ed25519, ed_public, ed_private}, signer <> "#auth-key", "ed25519"}
+          }
+      }
+    end
+
+    defp delivered?(ctx) do
+      {note_id, body} = create(ctx.signer, ctx.n)
+      deliver_9421(ctx, body, @nodebb_components, System.os_time(:second), "ed25519")
+      held?(note_id)
+    end
+
+    test "a key embedded only in `authentication` vouches for the delivery", ctx do
+      ctx = sender_placing_key(ctx, "auth-embedded", &%{"authentication" => [&1]})
+
+      assert delivered?(ctx),
+             "a delivery signed with a key embedded in authentication was not taken"
+    end
+
+    test "a key in `verificationMethod`, referenced from `authentication`, vouches for the delivery",
+         ctx do
+      ctx =
+        sender_placing_key(
+          ctx,
+          "auth-referenced",
+          &%{"verificationMethod" => [&1], "authentication" => [&1["id"]]}
+        )
+
+      assert delivered?(ctx),
+             "a delivery signed with a key referenced from authentication was not taken"
+    end
+
+    test "a key in `verificationMethod` that no relationship names does not vouch", ctx do
+      ctx = sender_placing_key(ctx, "auth-unnamed", &%{"verificationMethod" => [&1]})
+
+      refute delivered?(ctx), "a delivery signed with a key no relationship names was taken"
     end
   end
 end
