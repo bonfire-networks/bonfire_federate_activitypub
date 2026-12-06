@@ -1,0 +1,16 @@
+{!-- the ML-DSA levels are listed only when the OpenSSL that OTP is built against has them (3.5 or later) --}
+<div class="p-4">
+  <Bonfire.UI.Common.SettingsListsLive
+    id="http_signature_algs"
+    lists={[
+      %{id: "used", name: l("Used, in order"), reorder: true},
+      %{id: "not_used", name: l("Not used")}
+    ]}
+    labels={Bonfire.Federate.ActivityPub.SignatureAlgs.labels()}
+    load={{Bonfire.Federate.ActivityPub.SignatureAlgs, :load}}
+    save={{Bonfire.Federate.ActivityPub.SignatureAlgs, :save}}
+    fixed
+    toggle
+    scope={:instance}
+  />
+</div>
