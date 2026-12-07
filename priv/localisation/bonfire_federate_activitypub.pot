@@ -1,0 +1,344 @@
+#: lib/import/outbox_ops.ex:113
+#, elixir-autogen, elixir-format
+msgid "%{count} boost left out, since importing boosts wasn't ticked"
+msgid_plural "%{count} boosts left out, since importing boosts wasn't ticked"
+msgstr[0] ""
+msgstr[1] ""
+
+#: lib/import/archive.ex:219
+#, elixir-autogen, elixir-format
+msgid "%{count} object"
+msgid_plural "%{count} objects"
+msgstr[0] ""
+msgstr[1] ""
+
+#: lib/import/archive.ex:179
+#, elixir-autogen, elixir-format
+msgid "%{count} post will be visible only to you"
+msgid_plural "%{count} posts will be visible only to you"
+msgstr[0] ""
+msgstr[1] ""
+
+#: lib/web/federation_mode_live.ex:61
+#, elixir-autogen, elixir-format
+msgid "Allow-list only"
+msgstr ""
+
+#: lib/import/archive.ex:234
+#, elixir-autogen, elixir-format
+msgid "Also import boosts"
+msgstr ""
+
+#: lib/web/federation_mode_live.ex:60
+#, elixir-autogen, elixir-format
+msgid "Archipelago"
+msgstr ""
+
+#: lib/import/archive.ex:44
+#, elixir-autogen, elixir-format
+msgid "Archive of another account (ZIP)"
+msgstr ""
+
+#: lib/web/federation_mode_live.ex:51
+#, elixir-autogen, elixir-format
+msgid "Automatic federation"
+msgstr ""
+
+#: lib/import/outbox_ops.ex:390
+#, elixir-autogen, elixir-format
+msgid "Automatically fetch replies when importing posts."
+msgstr ""
+
+#: lib/import/archive.ex:335
+#, elixir-autogen, elixir-format
+msgid "Blocked profiles"
+msgstr ""
+
+#: lib/import/archive.ex:336
+#, elixir-autogen, elixir-format
+msgid "Bookmarks"
+msgstr ""
+
+#: lib/import/archive.ex:338
+#: lib/import/outbox_ops.ex:111
+#, elixir-autogen, elixir-format
+msgid "Boosts"
+msgstr ""
+
+#: lib/web/federation_mode_live.ex:18
+#: lib/web/federation_mode_live.ex:18
+#: lib/web/federation_mode_live.ex:18
+#, elixir-autogen, elixir-format
+msgid "Choose if and how this instance federates with the wider fediverse."
+msgstr ""
+
+#: lib/import/archive.ex:339
+#, elixir-autogen, elixir-format
+msgid "Circles and their members"
+msgstr ""
+
+#: lib/import/archive.ex:177
+#: lib/import/archive.ex:216
+#, elixir-autogen, elixir-format
+msgid "Content"
+msgstr ""
+
+#: lib/import/archive.ex:84
+#, elixir-autogen, elixir-format
+msgid "Could not read this archive"
+msgstr ""
+
+#: lib/web/federation_mode_live.ex:77
+#, elixir-autogen, elixir-format
+msgid "Disabled"
+msgstr ""
+
+#: lib/web/signature_algs_live.ex:9
+#: lib/web/signature_algs_live.ex:9
+#: lib/web/signature_algs_live.ex:9
+#, elixir-autogen, elixir-format
+msgid "Each request from this instance is signed with the highest algorithm in the used list that the receiving server can check. Post-quantum signatures (like ML-DSA) are designed to resist future quantum computers that may be able to forge other ones. Higher levels are stronger, but make each request bigger and slower, and fewer servers accept them. An algorithm turned off is also refused when another server signs with it. Existing keys are kept even when turned off, so what was already signed with them can still be checked. RSA is the fallback: most servers support it, so any algorithms listed below RSA are not used for outgoing signatures, and RSA is used to sign requests to servers that accept nothing else even when disabled."
+msgstr ""
+
+#: lib/signature_algs.ex:11
+#, elixir-autogen, elixir-format
+msgid "Ed25519 (elliptic curve, fast)"
+msgstr ""
+
+#: lib/web/reject_unsigned_setting_live.ex:18
+#: lib/web/reject_unsigned_setting_live.ex:18
+#, elixir-autogen, elixir-format
+msgid "Enables stricter enforcement of users' boundaries and blocks, as well as instance-wide blocks. Please note that this may reduce performance, reach, and/or compatibility with some federated apps, and does not fully prevent public posts and profiles from being fetched by third parties. Except public profiles: other servers can still look up public groups and people without signing in, so servers that don't sign their requests can find them and receive their posts, but everything else needs authentication. Everything: servers that don't sign their requests (eg. Lemmy before version 1.0) can't reach this instance at all."
+msgstr ""
+
+#: lib/web/federation_mode_live.ex:63
+#, elixir-autogen, elixir-format
+msgid "Federate only with instances and people that are explicitly allowed."
+msgstr ""
+
+#: lib/web/federation_mode_live.ex:16
+#, elixir-autogen, elixir-format
+msgid "Federation"
+msgstr ""
+
+#: lib/web/federation_mode_live.sface:13
+#, elixir-autogen, elixir-format
+msgid "Federation mode"
+msgstr ""
+
+#: lib/import/outbox_ops.ex:389
+#, elixir-autogen, elixir-format
+msgid "Fetch thread replies on import"
+msgstr ""
+
+#: lib/import/archive.ex:332
+#, elixir-autogen, elixir-format
+msgid "Follow requests you sent"
+msgstr ""
+
+#: lib/import/archive.ex:342
+#, elixir-autogen, elixir-format
+msgid "Followers have to follow you again from their own account"
+msgstr ""
+
+#: lib/import/archive.ex:333
+#, elixir-autogen, elixir-format
+msgid "Ghosted profiles"
+msgstr ""
+
+#: lib/import/outbox_ops.ex:104
+#, elixir-autogen, elixir-format
+msgid "Imported, visible only to you"
+msgstr ""
+
+#: lib/import/outbox_ops.ex:31
+#, elixir-autogen, elixir-format
+msgid "Importing object"
+msgstr ""
+
+#: lib/import/outbox_ops.ex:30
+#, elixir-autogen, elixir-format
+msgid "Importing object or boost"
+msgstr ""
+
+#: lib/import/archive.ex:337
+#, elixir-autogen, elixir-format
+msgid "Likes"
+msgstr ""
+
+#: lib/adapter/adapter_utils.ex:1888
+#, elixir-autogen, elixir-format
+msgid "Location"
+msgstr ""
+
+#: lib/signature_algs.ex:11
+#, elixir-autogen, elixir-format
+msgid "ML-DSA-44 (post-quantum, accepted most widely)"
+msgstr ""
+
+#: lib/signature_algs.ex:11
+#, elixir-autogen, elixir-format
+msgid "ML-DSA-65 (post-quantum, stronger, larger requests)"
+msgstr ""
+
+#: lib/signature_algs.ex:11
+#, elixir-autogen, elixir-format
+msgid "ML-DSA-87 (post-quantum, strongest, largest requests, refused by some servers)"
+msgstr ""
+
+#: lib/web/federation_mode_live.ex:124
+#, elixir-autogen, elixir-format
+msgid "Manage archipelago federation allow-list"
+msgstr ""
+
+#: lib/web/federation_mode_live.ex:127
+#, elixir-autogen, elixir-format
+msgid "Manage my federation archipelago allow-list"
+msgstr ""
+
+#: lib/web/federation_mode_live.ex:67
+#, elixir-autogen, elixir-format
+msgid "Manual"
+msgstr ""
+
+#: lib/import/archive.ex:345
+#, elixir-autogen, elixir-format
+msgid "Messages can't be imported"
+msgstr ""
+
+#: lib/web/federation_mode_live.ex:78
+#, elixir-autogen, elixir-format
+msgid "No federation"
+msgstr ""
+
+#: lib/web/reject_unsigned_setting_live.ex:11
+#: lib/web/reject_unsigned_setting_live.ex:11
+#, elixir-autogen, elixir-format
+msgid "Not required"
+msgstr ""
+
+#: lib/web/signature_algs_live.sface:7
+#, elixir-autogen, elixir-format
+msgid "Not used"
+msgstr ""
+
+#: lib/web/federation_mode_live.ex:71
+#, elixir-autogen, elixir-format
+msgid "Nothing is pushed automatically. People can still look up and fetch individual profiles and posts on demand."
+msgstr ""
+
+#: lib/import/archive.ex:201
+#, elixir-autogen, elixir-format
+msgid "Nothing to import in it"
+msgstr ""
+
+#: lib/web/federation_mode_live.ex:68
+#, elixir-autogen, elixir-format
+msgid "On-demand federation"
+msgstr ""
+
+#: lib/web/federation_mode_live.ex:50
+#, elixir-autogen, elixir-format
+msgid "Open"
+msgstr ""
+
+#: lib/import/outbox_ops.ex:25
+#, elixir-autogen, elixir-format
+msgid "Posts & boosts"
+msgstr ""
+
+#: lib/import/archive.ex:344
+#, elixir-autogen, elixir-format
+msgid "Posts are imported from the outbox"
+msgstr ""
+
+#: lib/import/outbox_ops.ex:26
+#, elixir-autogen, elixir-format
+msgid "Posts/Creations"
+msgstr ""
+
+#: lib/import/archive.ex:248
+#, elixir-autogen, elixir-format
+msgid "Profile: bio, location, avatar and banner (only if they are currently empty)"
+msgstr ""
+
+#: lib/import/archive.ex:331
+#, elixir-autogen, elixir-format
+msgid "Profiles you follow"
+msgstr ""
+
+#: lib/web/federation_mode_live.ex:54
+#, elixir-autogen, elixir-format
+msgid "Push activities to the fediverse, and accept activities from anyone that isn't blocked."
+msgstr ""
+
+#: lib/signature_algs.ex:11
+#, elixir-autogen, elixir-format
+msgid "RSA (most widely supported)"
+msgstr ""
+
+#: lib/web/reject_unsigned_setting_live.ex:6
+#: lib/web/reject_unsigned_setting_live.ex:8
+#: lib/web/reject_unsigned_setting_live.ex:8
+#, elixir-autogen, elixir-format
+msgid "Require authentication from federated servers"
+msgstr ""
+
+#: lib/web/reject_unsigned_setting_live.ex:13
+#: lib/web/reject_unsigned_setting_live.ex:13
+#, elixir-autogen, elixir-format
+msgid "Required for everything"
+msgstr ""
+
+#: lib/web/reject_unsigned_setting_live.ex:12
+#: lib/web/reject_unsigned_setting_live.ex:12
+#, elixir-autogen, elixir-format
+msgid "Required, except for public profiles"
+msgstr ""
+
+#: lib/web/signature_algs_live.ex:6
+#, elixir-autogen, elixir-format
+msgid "Signature algorithms"
+msgstr ""
+
+#: lib/import/archive.ex:334
+#, elixir-autogen, elixir-format
+msgid "Silenced profiles"
+msgstr ""
+
+#: lib/client_api/instance_adapter.ex:178
+#, elixir-autogen, elixir-format
+msgid "The instance operator(s) have not yet added a code of conduct. Please use your best judgment, and consult the [code of conduct of the Bonfire project](https://bonfirenetworks.org/conduct) as a reference."
+msgstr ""
+
+#: lib/import/archive.ex:60
+#, elixir-autogen, elixir-format
+msgid "This archive has nothing we know how to import"
+msgstr ""
+
+#: lib/web/federation_mode_live.ex:81
+#, elixir-autogen, elixir-format
+msgid "Turn federation off entirely, keeping this instance isolated from the fediverse."
+msgstr ""
+
+#: lib/web/signature_algs_live.sface:6
+#, elixir-autogen, elixir-format
+msgid "Used, in order"
+msgstr ""
+
+#: lib/adapter/adapter_utils.ex:3058
+#, elixir-autogen, elixir-format
+msgid "Website"
+msgstr ""
+
+#: lib/import/archive.ex:348
+#, elixir-autogen, elixir-format
+msgid "Your keys belong to the old account, moving it uses them there"
+msgstr ""
+
+#: lib/import/archive.ex:222
+#, elixir-autogen, elixir-format
+msgid "with %{count} media file"
+msgid_plural "with %{count} media files"
+msgstr[0] ""
+msgstr[1] ""
