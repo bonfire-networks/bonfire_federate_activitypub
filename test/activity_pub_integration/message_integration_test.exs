@@ -115,6 +115,55 @@ defmodule Bonfire.Federate.ActivityPub.MessageIntegrationTest do
         Bonfire.Social.FeedLoader.feed_contains?(:remote, message, current_user: recipient)
     end
 
+    test "an incoming direct message queues a job to store each file attached, and a public note queues none" do
+      {:ok, actor} = ActivityPub.Actor.get_cached_or_fetch(ap_id: @remote_actor)
+      recipient = fake_user!()
+      recipient_actor = ActivityPub.Actor.get_cached!(pointer: recipient.id)
+
+      image = fn name ->
+        %{
+          "type" => "Document",
+          "mediaType" => "image/png",
+          "url" => "https://mocked.local/media/#{name}.png"
+        }
+      end
+
+      queued = fn ->
+        Oban.Testing.all_enqueued(repo(), worker: Bonfire.Files.RemoteMediaWorker)
+        |> Enum.map(& &1.args["media_id"])
+        |> Enum.sort()
+      end
+
+      params =
+        remote_activity_json_with_mentions(actor, recipient_actor, %{
+          "attachment" => [
+            image.("a"),
+            image.("b"),
+            # a link with text of its own is a link card, not a file
+            %{"type" => "Link", "href" => "https://mocked.local/page", "name" => "A page"}
+          ]
+        })
+
+      assert {:ok, activity} = ActivityPub.create(params)
+      assert %Bonfire.Data.Social.Message{} = activity.pointer
+
+      assert {:ok, a} = Bonfire.Files.Media.get_by_path("https://mocked.local/media/a.png")
+      assert {:ok, b} = Bonfire.Files.Media.get_by_path("https://mocked.local/media/b.png")
+      assert is_nil(a.file) and is_nil(b.file)
+      assert queued.() == Enum.sort([a.id, b.id])
+
+      public =
+        remote_activity_json_with_mentions(actor, ActivityPub.Config.public_uri(), %{
+          "attachment" => [image.("c")]
+        })
+
+      assert {:ok, public_activity} = ActivityPub.create(public)
+      assert %Bonfire.Data.Social.Post{} = public_activity.pointer
+      assert {:ok, c} = Bonfire.Files.Media.get_by_path("https://mocked.local/media/c.png")
+      refute c.id in queued.()
+      assert length(queued.()) == 2
+    end
+
     # Not a `Message`: a message names its recipients, so the moderators would see each other and a reply would show them. It is a private post that mentions the bot, which the moderators are given read access to without being tagged.
     test "a private Note to the instance's federation bot is a post readable by whoever can moderate the instance, who are notified, and by nobody else" do
       {:ok, actor} = ActivityPub.Actor.get_cached_or_fetch(ap_id: @remote_actor)
