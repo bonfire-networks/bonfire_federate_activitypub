@@ -853,6 +853,66 @@ defmodule Bonfire.Federate.ActivityPub.ThreadiverseInteropTest do
            "an announced reply should be threaded locally, not orphaned"
   end
 
+  # NodeBB puts the topic's title as `name` on every reply, so shown under the reply it only says the thread's title again. A reply's `name` is dropped when it is the title of what it replies to (ignoring a leading "Re: "), and kept when it says something else.
+  describe "a NodeBB reply's title" do
+    defp receive_nodebb_reply(name) do
+      topic = fixture("nodebb", "announce_create_article.json")
+      receive_announce(topic)
+
+      reply =
+        fixture("nodebb", "announce_create_note.json")
+        |> put_in(["object", "object", "name"], name)
+
+      # the reply's id is unchanged, so what is served for it has to be the reply as changed here
+      reply_id = reply["object"]["object"]["id"]
+      reply_object = reply["object"]["object"]
+      served = served()
+
+      mock(fn
+        %{method: :get, url: ^reply_id} ->
+          json(reply_object)
+
+        %{method: :get, url: url} ->
+          if body = served[url], do: json(body), else: %Tesla.Env{status: 404, body: ""}
+
+        %{method: :post} ->
+          %Tesla.Env{status: 202, body: ""}
+      end)
+
+      receive_announce(reply)
+      {topic, announced_post!("NodeBB", reply["object"]["object"]["id"])}
+    end
+
+    test "is dropped when it repeats the topic's title" do
+      topic = fixture("nodebb", "announce_create_article.json")
+      note = fixture("nodebb", "announce_create_note.json")["object"]["object"]
+
+      # the positive first: the capture carries the shape this is about
+      assert note["inReplyTo"] == topic["object"]["object"]["id"]
+      assert note["name"] == topic["object"]["object"]["name"]
+
+      {_, reply} = receive_nodebb_reply(note["name"])
+
+      assert e(reply, :post_content, :html_body, nil), "the reply arrived"
+      assert e(reply, :post_content, :name, nil) in [nil, ""]
+    end
+
+    test "is dropped when it repeats the topic's title after a leading Re:" do
+      title = fixture("nodebb", "announce_create_article.json")["object"]["object"]["name"]
+
+      {_, reply} = receive_nodebb_reply("Re: " <> title)
+
+      assert e(reply, :post_content, :html_body, nil), "the reply arrived"
+      assert e(reply, :post_content, :name, nil) in [nil, ""]
+    end
+
+    test "is kept when it is a different title" do
+      {_, reply} = receive_nodebb_reply("Another title entirely")
+
+      assert e(reply, :post_content, :name, nil) == "Another title entirely"
+    end
+  end
+
   # Lemmy gives every thread starter the same `Page` type, so the KIND of post is carried entirely by the payload, and each kind has to be pinned separately — that is what decides whether replies and threading work on it locally. Captured from `lemmy.world/c/technology` and `/c/pics`:
   #
   # | kind  | `content` | `attachment`                                  | `image`            |
