@@ -217,6 +217,41 @@ defmodule Bonfire.Federate.ActivityPub.MediaTest do
       #        |> debug
     end
 
+    # a guard for what reads the declared size of a remote attachment (as `Bonfire.Files.ap_publish_activity/1` sends it): it is kept in the metadata, and absent when the sender gave none
+    test "an attachment's declared `size` is kept in its metadata, and none is made up" do
+      data =
+        "../fixtures/pixelfed-image.json"
+        |> Path.expand(__DIR__)
+        |> File.read!()
+        |> Jason.decode!()
+        |> Map.put("attachment", [
+          %{
+            "type" => "Image",
+            "mediaType" => "image/jpeg",
+            "url" => "https://example.com/sized.jpg",
+            "name" => "With a size",
+            "size" => 1234
+          },
+          %{
+            "type" => "Image",
+            "mediaType" => "image/jpeg",
+            "url" => "https://example.com/unsized.jpg",
+            "name" => "Without a size"
+          }
+        ])
+
+      {:ok, data} = ActivityPub.Federator.Transformer.handle_incoming(data)
+
+      assert {:ok, post} =
+               Bonfire.Federate.ActivityPub.Incoming.receive_activity(data)
+               |> repo().maybe_preload([:media])
+
+      by_path = Map.new(post.media, &{&1.path, &1})
+
+      assert by_path["https://example.com/sized.jpg"].metadata["size"] == 1234
+      refute Map.has_key?(by_path["https://example.com/unsized.jpg"].metadata, "size")
+    end
+
     test "peertube video object" do
       data =
         "../fixtures/peertube-video.json"
