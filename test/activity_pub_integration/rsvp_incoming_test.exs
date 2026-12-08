@@ -334,7 +334,7 @@ if Bonfire.Common.Extend.extension_enabled?(:bonfire_gatherings) do
         {:ok, request} =
           Bonfire.Social.Requests.get(remote, join_verb(), event, skip_boundary_check: true)
 
-        assert {:ok, _} = Bonfire.Social.Graph.Follows.accept(request.id, current_user: organiser)
+        assert {:ok, _} = Bonfire.Social.Requests.accept(request.id, current_user: organiser)
 
         assert :going = RSVPs.my_answer(remote, event)
         assert %{going: 1, interested: 0} = RSVPs.counts(event)
@@ -362,7 +362,7 @@ if Bonfire.Common.Extend.extension_enabled?(:bonfire_gatherings) do
         {:ok, request} =
           Bonfire.Social.Requests.get(remote, join_verb(), event, skip_boundary_check: true)
 
-        assert {:ok, _} = Bonfire.Social.Graph.Follows.ignore(request.id, current_user: organiser)
+        assert {:ok, _} = Bonfire.Social.Requests.ignore(request.id, current_user: organiser)
 
         refute Bonfire.Social.Requests.requested?(remote, join_verb(), event)
         assert nil == RSVPs.my_answer(remote, event)

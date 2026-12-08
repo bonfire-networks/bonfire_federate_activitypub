@@ -1045,6 +1045,59 @@ if Bonfire.Common.Extend.extension_enabled?(:bonfire_gatherings) do
         assert Bonfire.Gatherings.WhoCanInvite.get(event) == "chain"
       end
 
+      test "with no default event preset of the poster's is ask to attend, so a visitor's going is a request",
+           %{conn: conn, user: user} do
+        conn =
+          post_event(conn, user, %{
+            "type" => "Event",
+            "name" => "Early Birds",
+            "startTime" => "2030-08-25T19:00:00Z",
+            "to" => [@public]
+          })
+
+        object_ap_id = with %{"id" => id} <- json_response(conn, 201)["object"], do: id
+        {:ok, object} = ActivityPub.Object.get_cached(ap_id: object_ap_id)
+        event = native_event!(object.pointer_id)
+        visitor = fake_user!()
+
+        assert Bonfire.Boundaries.Presets.membership_slug(event) == "on_request"
+        assert may?(visitor, :request, event)
+        refute may?(visitor, :join, event)
+        assert object.data["joinMode"] == "restricted"
+
+        assert {:ok, :requested} = Bonfire.Gatherings.RSVPs.answer(visitor, event, :going)
+      end
+
+      test "with an explicit default event preset of open is open, so a visitor's going is recorded at once",
+           %{conn: conn, user: user} do
+        {:ok, _} =
+          Bonfire.Common.Settings.put([:bonfire_gatherings, :default_event_preset], "open",
+            current_user: user,
+            scope: :user
+          )
+
+        conn =
+          post_event(conn, user, %{
+            "type" => "Event",
+            "name" => "Open Doors",
+            "startTime" => "2030-08-26T19:00:00Z",
+            "to" => [@public]
+          })
+
+        object_ap_id = with %{"id" => id} <- json_response(conn, 201)["object"], do: id
+        {:ok, object} = ActivityPub.Object.get_cached(ap_id: object_ap_id)
+        event = native_event!(object.pointer_id)
+        visitor = fake_user!()
+
+        assert Bonfire.Boundaries.Presets.membership_slug(event) == "open"
+        assert may?(visitor, :join, event)
+        assert object.data["joinMode"] == "free"
+
+        assert {:ok, answer} = Bonfire.Gatherings.RSVPs.answer(visitor, event, :going)
+        assert answer != :requested
+        assert :going == Bonfire.Gatherings.RSVPs.my_answer(visitor, event)
+      end
+
       test "keeps comments closed when the client says so", %{conn: conn, user: user} do
         conn =
           post_event(conn, user, %{
