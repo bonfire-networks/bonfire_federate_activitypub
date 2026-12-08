@@ -152,6 +152,12 @@ defmodule Bonfire.Federate.ActivityPub.MessageIntegrationTest do
       assert is_nil(a.file) and is_nil(b.file)
       assert queued.() == Enum.sort([a.id, b.id])
 
+      # each job names the message's local recipient, so it shows on that user's own status page
+      assert [recipient.id] ==
+               Oban.Testing.all_enqueued(repo(), worker: Bonfire.Files.RemoteMediaWorker)
+               |> Enum.map(& &1.args["user_id"])
+               |> Enum.uniq()
+
       public =
         remote_activity_json_with_mentions(actor, ActivityPub.Config.public_uri(), %{
           "attachment" => [image.("c")]
