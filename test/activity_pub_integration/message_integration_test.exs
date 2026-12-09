@@ -24,6 +24,10 @@ defmodule Bonfire.Federate.ActivityPub.MessageIntegrationTest do
         url: "https://mocked.local/.well-known/nodeinfo"
       } ->
         %Tesla.Env{status: 404, body: ""}
+
+      # the author's followers collection, which a post addressed to it has us look up
+      %{method: :get, url: "https://mocked.local/users/karen/followers"} ->
+        %Tesla.Env{status: 404, body: ""}
     end)
 
     :ok
@@ -168,6 +172,42 @@ defmodule Bonfire.Federate.ActivityPub.MessageIntegrationTest do
       assert {:ok, c} = Bonfire.Files.Media.get_by_path("https://mocked.local/media/c.png")
       refute c.id in queued.()
       assert length(queued.()) == 2
+
+      # a post to the author's followers (that also names the recipient) is not a message but is not public: its private media is kept here too
+      followers = actor.data["followers"]
+      assert is_binary(followers)
+
+      followers_only =
+        remote_activity_json_with_mentions(actor, recipient_actor, %{
+          "attachment" => [image.("d")],
+          "to" => [followers],
+          "cc" => [recipient_actor.ap_id]
+        })
+        |> Map.merge(%{to: [followers], cc: [recipient_actor.ap_id]})
+
+      assert {:ok, followers_activity} = ActivityPub.create(followers_only)
+      assert %Bonfire.Data.Social.Post{} = followers_activity.pointer
+      assert {:ok, d} = Bonfire.Files.Media.get_by_path("https://mocked.local/media/d.png")
+      assert d.id in queued.()
+      assert length(queued.()) == 3
+
+      # with every kind loaded from where it was posted, a message queues nothing
+      Bonfire.Common.Config.put([Bonfire.Files.RemoteMediaPresets, :preset], :origin)
+
+      on_exit(fn ->
+        Bonfire.Common.Config.put([Bonfire.Files.RemoteMediaPresets, :preset], :default)
+      end)
+
+      assert {:ok, _} =
+               ActivityPub.create(
+                 remote_activity_json_with_mentions(actor, recipient_actor, %{
+                   "attachment" => [image.("e")]
+                 })
+               )
+
+      assert {:ok, e} = Bonfire.Files.Media.get_by_path("https://mocked.local/media/e.png")
+      refute e.id in queued.()
+      assert length(queued.()) == 3
     end
 
     # Not a `Message`: a message names its recipients, so the moderators would see each other and a reply would show them. It is a private post that mentions the bot, which the moderators are given read access to without being tagged.
