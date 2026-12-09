@@ -2,7 +2,7 @@ defmodule Bonfire.Federate.ActivityPub.C2SEventAttendanceTest do
   @moduledoc """
   What an `Event` that a local user posts to their own outbox (C2S) says of taking answers.
 
-  A client such as Lauti usually says nothing of it, which other servers read as "no answers": when the person posting has a default event preset (a setting), Bonfire applies it to an event whose client sends `joinMode: "none"` or none: it fills in `joinMode` and `interactionPolicy.canAttend` before the event goes out, and gives the event the membership (who may attend) the preset names. With no such setting, the client's `none` stands. A `joinMode` or `canAttend` the client did set is kept, and gives the event its membership. An event with an `externalParticipationUrl` is `external`, with no `canAttend`.
+  A client such as Lauti usually says nothing of it, which other servers read as "no answers": when the person posting has a default event preset (a setting), Bonfire applies it to an event whose client sends `joinMode: "none"` or none: it fills in `joinMode` and `interactionPolicy.canAttend` before the event goes out, and gives the event the membership (who may attend) the preset names. With no such setting, the event starts as "Ask to attend" (`on_request`: `restricted`, with manual approval for its audience). A `joinMode` or `canAttend` the client did set is kept, and gives the event its membership. An event with an `externalParticipationUrl` is `external`, with no `canAttend`.
   """
   # `@moduletag :federation` comes with this case
   use Bonfire.Federate.ActivityPub.ConnCase, async: false
@@ -99,16 +99,17 @@ defmodule Bonfire.Federate.ActivityPub.C2SEventAttendanceTest do
   end
 
   describe "the default event preset of the person posting" do
-    test "when the person has none set, a client that says nothing of answers is sent as `none`, with no canAttend, and no one may attend",
+    test "when the person has none set, a client that says nothing of answers is sent as `restricted`, with manual approval for the audience, and others have to ask to attend",
          %{conn: conn, user: user, username: username} do
       conn = post_doc(conn, user, username, event_doc())
       assert conn.status == 201
 
       for data <- [stored(conn), sent_object(conn)] do
-        assert data["joinMode"] == "none"
-        assert can_attend(data) == nil
+        assert data["joinMode"] == "restricted"
+        assert can_attend(data) == %{"manualApproval" => [@public]}
       end
 
+      assert Bonfire.Boundaries.Presets.membership_slug(event_of(conn)) == "on_request"
       refute Bonfire.Boundaries.can?(fake_user!(), :join, event_of(conn))
     end
 

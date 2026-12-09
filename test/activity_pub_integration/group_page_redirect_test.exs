@@ -15,8 +15,11 @@ defmodule Bonfire.Federate.ActivityPub.GroupPageRedirectTest do
   end
 
   setup do
-    group = Bonfire.Classify.Simulate.fake_group!(fake_user!(), %{visibility: "global"})
-    {:ok, group: group, actor_id: URIs.canonical_url(group, preload_if_needed: true)}
+    owner = fake_user!()
+    group = Bonfire.Classify.Simulate.fake_group!(owner, %{visibility: "global"})
+
+    {:ok,
+     owner: owner, group: group, actor_id: URIs.canonical_url(group, preload_if_needed: true)}
   end
 
   test "a group's page by its name goes to its actor", %{group: group, actor_id: actor_id} do
@@ -31,11 +34,13 @@ defmodule Bonfire.Federate.ActivityPub.GroupPageRedirectTest do
   end
 
   test "a topic's page inside its group goes to the topic, not the group", %{
+    owner: owner,
     group: group,
     actor_id: group_actor_id
   } do
+    # made by the group's owner: someone who may not create in the group is refused (`Categories.create/2`)
     topic =
-      Bonfire.Classify.Simulate.fake_category!(fake_user!(), group, %{
+      Bonfire.Classify.Simulate.fake_category!(owner, group, %{
         name: "Race reports",
         type: :topic
       })
