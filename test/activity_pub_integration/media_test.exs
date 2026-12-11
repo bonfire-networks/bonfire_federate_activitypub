@@ -378,6 +378,53 @@ defmodule Bonfire.Federate.ActivityPub.MediaTest do
                })
     end
 
+    test "peertube video whose best file is over 2 GiB is ingested with its declared size" do
+      # A long 1080p PeerTube video declares a file size beyond the int4 range (2_147_483_647 bytes), which must still be stored
+      creator = fake_user!()
+
+      base = "https://peertube.large.local/static/web-videos/large-video"
+      watch_url = "https://peertube.large.local/videos/watch/large-video"
+      best_href = "#{base}-1080.mp4"
+
+      object_data = %{
+        "id" => watch_url,
+        "type" => "Video",
+        "name" => "A long PeerTube video",
+        "to" => ["https://www.w3.org/ns/activitystreams#Public"],
+        "url" => [
+          %{"type" => "Link", "mediaType" => "text/html", "href" => watch_url},
+          %{
+            "type" => "Link",
+            "mediaType" => "video/mp4",
+            "height" => 1080,
+            "size" => 4_850_005_788,
+            "href" => best_href
+          },
+          %{
+            "type" => "Link",
+            "mediaType" => "video/mp4",
+            "height" => 720,
+            "size" => 2_163_539_225,
+            "href" => "#{base}-720.mp4"
+          }
+        ]
+      }
+
+      activity = %{
+        public: true,
+        data: %{"type" => "Create", "to" => ["https://www.w3.org/ns/activitystreams#Public"]}
+      }
+
+      assert {:ok, _received} =
+               Bonfire.Files.Media.ap_receive_activity(creator, activity, %{
+                 public: true,
+                 data: object_data
+               })
+
+      assert {:ok, media} = Bonfire.Files.Media.get_by_path(best_href)
+      assert media.size == 4_850_005_788
+    end
+
     test "bonfire-style Create{Page} link is received as a link, not an audio/mp3 Media" do
       # Mirrors what `Bonfire.Files.Media.ap_publish_activity/3` emits when
       # comments_embed first creates a Media activity for a link/article:

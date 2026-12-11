@@ -290,6 +290,21 @@ if Bonfire.Common.Extend.extension_enabled?(:bonfire_gatherings) do
         assert %{going: 0, interested: 0} = RSVPs.counts(event)
         assert [] = accepts_sent(organiser_actor)
       end
+
+      test "takes no Join from a person elsewhere as a request either", %{
+        organiser_actor: organiser_actor,
+        event: event,
+        event_ap_id: event_ap_id
+      } do
+        :ok =
+          Bonfire.Boundaries.Dimensions.apply_membership(event, "local:members",
+            skip_boundary_check: true
+          )
+
+        receive!(mobilizon_join(event_ap_id, organiser_actor.ap_id))
+
+        refute RSVPs.requested?(remote_user!(@mobilizon_person), event)
+      end
     end
 
     describe "an event to ask to attend" do

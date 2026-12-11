@@ -92,6 +92,30 @@ defmodule Bonfire.Federate.ActivityPub.GroupIncomingEditTest do
     assert html_body(page["id"]) =~ "edited by its author"
   end
 
+  test "an edit whose Mention names an unknown character by a URL tags that URL as a link", %{
+    page: page,
+    author: author
+  } do
+    url = "https://pages.example.test/page/#{System.unique_integer([:positive])}"
+
+    update =
+      relayed_update(page, author, "<p>The body, edited by its author</p>")
+      |> update_in(["object", "object"], fn object ->
+        Map.put(object, "tag", [%{"type" => "Mention", "name" => url}])
+      end)
+
+    assert {:ok, _} = ActivityPub.Federator.Transformer.handle_incoming(update)
+
+    tags =
+      announced_post!("Lemmy", page["id"])
+      |> Bonfire.Common.Config.repo().preload(:tags)
+      |> Map.get(:tags)
+
+    media_ids = Enum.map(tags, & &1.id)
+    assert {:ok, %{id: media_id, path: ^url}} = Bonfire.Files.Media.get_by_path(url)
+    assert media_id in media_ids
+  end
+
   describe "a comment (a `Note` with `inReplyTo` on the thread)" do
     setup do
       [page_file, note_file] = @lemmy_comments.announces
