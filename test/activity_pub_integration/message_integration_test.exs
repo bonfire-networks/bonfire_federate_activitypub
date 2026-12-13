@@ -9,7 +9,14 @@ defmodule Bonfire.Federate.ActivityPub.MessageIntegrationTest do
   @remote_actor @remote_instance <> "/users/karen"
 
   setup do
-    mock(fn
+    mock(&remote_mock/1)
+
+    :ok
+  end
+
+  # what the remote instance answers; tests that add a media provider answer for it first and hand every other request here
+  defp remote_mock(env) do
+    case env do
       %{method: :get, url: @remote_actor} ->
         json(Simulate.actor_json(@remote_actor))
 
@@ -28,9 +35,82 @@ defmodule Bonfire.Federate.ActivityPub.MessageIntegrationTest do
       # the author's followers collection, which a post addressed to it has us look up
       %{method: :get, url: "https://mocked.local/users/karen/followers"} ->
         %Tesla.Env{status: 404, body: ""}
+    end
+  end
+
+  @fasp_base "https://fasp.example.com/fasp"
+
+  # a registered media provider (`rms`) whose `features` list `content_types`, answered signed through the mock
+  defp provider!(content_types) do
+    Bonfire.Common.Cache.remove_group(:lists)
+    key = Fasp.Keys.generate()
+
+    {:ok, peer} =
+      Bonfire.Fasp.Adapter.insert_peer(%Fasp.Peer{
+        role: :client,
+        base_url: @fasp_base,
+        local_id: Fasp.Keys.generate_id(),
+        remote_id: "our-id-at-the-fasp",
+        private_key: Fasp.Keys.generate(),
+        remote_public_key: {:ed_pub, :ed25519, elem(key, 2)},
+        capabilities: [%{"id" => "rms", "version" => "0.1"}],
+        state: :registered
+      })
+
+    Process.put(:ssrf_allow_hosts, ["fasp.example.com:443"])
+
+    mock(fn
+      %{method: :get, url: @fasp_base <> "/rms/v0/features"} ->
+        body = Jason.encode!(%{"contentTypes" => content_types})
+        # signed as a provider signs a response: over the status and the body's digest
+        digest = HTTPSignatures.ContentDigest.build(body)
+        {sig_input, sig} = Fasp.Signature.sign_response(key, peer.remote_id, 200, digest)
+
+        %Tesla.Env{
+          status: 200,
+          body: body,
+          headers: [
+            {"content-type", "application/json"},
+            {"content-digest", digest},
+            {"signature-input", sig_input},
+            {"signature", sig}
+          ]
+        }
+
+      env ->
+        remote_mock(env)
     end)
 
-    :ok
+    peer
+  end
+
+  defp attached_image(name, type \\ "image/png") do
+    %{
+      "type" => "Document",
+      "mediaType" => type,
+      "url" => "https://mocked.local/media/#{name}"
+    }
+  end
+
+  defp jobs(), do: Oban.Testing.all_enqueued(repo(), worker: Bonfire.Files.RemoteMediaWorker)
+  defp store_jobs(), do: Enum.filter(jobs(), &is_binary(&1.args["ap_id"]))
+  defp local_jobs(), do: Enum.filter(jobs(), &is_binary(&1.args["media_id"]))
+
+  defp fasp_cache_public_images! do
+    Bonfire.Common.Config.put([Bonfire.Files.RemoteMediaPresets, :values], %{
+      public_image: :fasp_cache
+    })
+  end
+
+  defp media!(name) do
+    assert {:ok, media} = Bonfire.Files.Media.get_by_path("https://mocked.local/media/#{name}")
+    media
+  end
+
+  defp public_note(actor, attachments) do
+    remote_activity_json_with_mentions(actor, ActivityPub.Config.public_uri(), %{
+      "attachment" => attachments
+    })
   end
 
   describe "" do
@@ -303,6 +383,156 @@ defmodule Bonfire.Federate.ActivityPub.MessageIntegrationTest do
         |> info("json!")
 
       {:error, _} = ActivityPub.create(params)
+    end
+  end
+
+  describe "the attachments of a public post, with a media provider" do
+    alias Bonfire.Files.{Hold, RemoteMedia}
+
+    setup do
+      # no provider cached from another test; Config is global, so every knob is put back
+      Bonfire.Common.Cache.remove_group(:lists)
+
+      reset = fn ->
+        Bonfire.Common.Config.put([Bonfire.Files.RemoteMediaPresets, :values], %{})
+        Bonfire.Common.Cache.remove_group(:lists)
+      end
+
+      reset.()
+      on_exit(reset)
+      {:ok, actor} = ActivityPub.Actor.get_cached_or_fetch(ap_id: @remote_actor)
+      {:ok, actor: actor}
+    end
+
+    test "a provider that lists the type gets one store job for the post, with the AP id and every row it takes, and no local job",
+         %{
+           actor: actor
+         } do
+      peer = provider!(["image/png"])
+      fasp_cache_public_images!()
+
+      params = public_note(actor, [attached_image("a.png"), attached_image("b.png")])
+      assert {:ok, _activity} = ActivityPub.create(params)
+
+      a = media!("a.png")
+      b = media!("b.png")
+      assert is_nil(a.file) and is_nil(b.file)
+
+      assert [job] = store_jobs()
+      assert job.args["ap_id"] == params.object["id"]
+      assert job.args["peer_id"] == peer.local_id
+      assert Enum.sort(job.args["media_ids"]) == Enum.sort([a.id, b.id])
+      assert local_jobs() == []
+
+      # the row is not stored here, so it is shown as a link to its origin
+      assert RemoteMedia.pending?(RemoteMedia.mark_pending(a, :public))
+    end
+
+    test "a row whose knob says :local_cache is stored here: a local job and no store job", %{
+      actor: actor
+    } do
+      provider!(["image/png"])
+
+      Bonfire.Common.Config.put([Bonfire.Files.RemoteMediaPresets, :values], %{
+        public_image: :local_cache
+      })
+
+      assert {:ok, _} = ActivityPub.create(public_note(actor, [attached_image("a.png")]))
+
+      a = media!("a.png")
+      assert store_jobs() == []
+      assert [%{args: %{"media_id" => id}}] = local_jobs()
+      assert id == a.id
+      assert RemoteMedia.pending?(RemoteMedia.mark_pending(a, :public))
+    end
+
+    test "a post to followers only is not sent to the provider: a local job and no store job", %{
+      actor: actor
+    } do
+      provider!(["image/png"])
+      fasp_cache_public_images!()
+      recipient = fake_user!()
+      recipient_actor = ActivityPub.Actor.get_cached!(pointer: recipient.id)
+      followers = actor.data["followers"]
+
+      params =
+        remote_activity_json_with_mentions(actor, recipient_actor, %{
+          "attachment" => [attached_image("d.png")],
+          "to" => [followers],
+          "cc" => [recipient_actor.ap_id]
+        })
+        |> Map.merge(%{to: [followers], cc: [recipient_actor.ap_id]})
+
+      assert {:ok, _} = ActivityPub.create(params)
+
+      d = media!("d.png")
+      assert store_jobs() == []
+      assert [%{args: %{"media_id" => id}}] = local_jobs()
+      assert id == d.id
+    end
+
+    test "no provider: the fallback knob decides, :local_cache (default) queues the local job and :origin none",
+         %{
+           actor: actor
+         } do
+      fasp_cache_public_images!()
+
+      assert {:ok, _} = ActivityPub.create(public_note(actor, [attached_image("a.png")]))
+      a = media!("a.png")
+      assert store_jobs() == []
+      assert [%{args: %{"media_id" => id}}] = local_jobs()
+      assert id == a.id
+
+      Bonfire.Common.Config.put([Bonfire.Files.RemoteMediaPresets, :values], %{
+        public_image: :fasp_cache,
+        fallback_image: :origin
+      })
+
+      assert {:ok, _} = ActivityPub.create(public_note(actor, [attached_image("b.png")]))
+      b = media!("b.png")
+      assert store_jobs() == []
+      assert [%{args: %{"media_id" => ^id}}] = local_jobs()
+      refute RemoteMedia.pending?(RemoteMedia.mark_pending(b, :public))
+    end
+
+    test "a provider that lists only another type is as no provider: the fallback knob decides",
+         %{
+           actor: actor
+         } do
+      provider!(["image/webp"])
+      fasp_cache_public_images!()
+
+      assert {:ok, _} = ActivityPub.create(public_note(actor, [attached_image("a.png")]))
+
+      a = media!("a.png")
+      assert store_jobs() == []
+      assert [%{args: %{"media_id" => id}}] = local_jobs()
+      assert id == a.id
+    end
+
+    test "a row that already has a hold with the provider is not sent again", %{actor: actor} do
+      peer = provider!(["image/png"])
+      fasp_cache_public_images!()
+
+      assert {:ok, _} = ActivityPub.create(public_note(actor, [attached_image("a.png")]))
+      a = media!("a.png")
+      assert [_] = store_jobs()
+
+      assert {:ok, _} =
+               repo().insert(
+                 Hold.changeset(%{
+                   id: a.id,
+                   peer_id: peer.local_id,
+                   request_id: "r1",
+                   status: :enqueued
+                 })
+               )
+
+      # the same URL again (another post): the same row, which the provider already has
+      assert {:ok, _} = ActivityPub.create(public_note(actor, [attached_image("a.png")]))
+      assert media!("a.png").id == a.id
+      assert [_] = store_jobs()
+      assert local_jobs() == []
     end
   end
 end
