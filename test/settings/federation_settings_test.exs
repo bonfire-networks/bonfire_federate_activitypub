@@ -5,6 +5,9 @@ defmodule Bonfire.Federate.ActivityPub.FederationSettingsTest do
   @moduletag :ui
 
   @path "/settings/instance/bonfire_federate_activitypub"
+  # the generated row of the declared key: radios, as its labels are over 30 characters (`Bonfire.UI.Common.DeclaredSettingLive.enum_widget/1`)
+  # the row's form, so a radio chosen within it is in a form that saves on change
+  @row "form[data-scope='#{Bonfire.UI.Common.DeclaredSettingLive.dom_id([:activity_pub, :reject_unsigned])}']"
 
   # what the instance asks of servers fetching from it: not at all, all but public profiles (which is what having it on meant before it was a choice, stored as `true`), or everything
   describe "Require authentication from federated servers" do
@@ -28,11 +31,10 @@ defmodule Bonfire.Federate.ActivityPub.FederationSettingsTest do
       conn
       |> visit(@path)
       |> wait_async()
-      |> assert_has("#reject_unsigned option", text: "Not required")
-      |> assert_has("#reject_unsigned option", text: "Required for everything")
-      |> assert_has("#reject_unsigned option[selected]",
-        text: "Required, except for public profiles"
-      )
+      |> assert_has(@row <> " label", text: "Not required")
+      |> assert_has(@row <> " label", text: "Required for everything")
+      |> assert_has(@row <> " label", text: "Required, except for public profiles")
+      |> assert_has(@row <> " input[type=radio][value=true][checked]")
     end
 
     test "an admin can require it for everything, or for all but public profiles", %{conn: conn} do
@@ -42,15 +44,11 @@ defmodule Bonfire.Federate.ActivityPub.FederationSettingsTest do
         conn
         |> visit(@path)
         |> wait_async()
-        |> select("Require authentication from federated servers",
-          option: "Required for everything"
-        )
+        |> within(@row, &choose(&1, "Required for everything"))
 
       assert ActivityPub.Config.signed_fetch_required() == :all
 
-      select(session, "Require authentication from federated servers",
-        option: "Required, except for public profiles"
-      )
+      within(session, @row, &choose(&1, "Required, except for public profiles"))
 
       assert ActivityPub.Config.signed_fetch_required() == :except_public_actors
     end

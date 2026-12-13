@@ -7,6 +7,23 @@ defmodule Bonfire.Federate.ActivityPub.SignatureAlgs do
   alias Bonfire.Common.Settings
   alias Bonfire.Common.Localise.Gettext.Helpers, as: Localise
 
+  # read by the activity_pub library (`ActivityPub.Config.signed_fetch_required/0`, from the app env), which declares nothing, so declared here, with the instance's other signature settings. `true` stays the default (in `config/activity_pub.exs`), as it is what having it on meant before it was a choice
+  Settings.declare_key([:activity_pub, :reject_unsigned],
+    name: l("Require authentication from federated servers"),
+    description:
+      l(
+        "Enables stricter enforcement of users' boundaries and blocks, as well as instance-wide blocks. Please note that this may reduce performance, reach, and/or compatibility with some federated apps, and does not fully prevent public posts and profiles from being fetched by third parties. Except public profiles: other servers can still look up public groups and people without signing in, so servers that don't sign their requests can find them and receive their posts, but everything else needs authentication. Everything: servers that don't sign their requests (eg. Lemmy before version 1.0) can't reach this instance at all."
+      ),
+    scopes: [:instance],
+    type: {:enum, [false, true, :all]},
+    labels: %{
+      false => l("Not required"),
+      true => l("Required, except for public profiles"),
+      all: l("Required for everything")
+    },
+    default: true
+  )
+
   # the labels in config, listed at compile time so `mix gettext.extract` finds them for `labels/0`, which translates them in this extension's domain
   Localise.localise_strings(
     :activity_pub
