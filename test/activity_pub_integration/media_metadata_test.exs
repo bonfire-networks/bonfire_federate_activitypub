@@ -239,7 +239,12 @@ defmodule Bonfire.Federate.ActivityPub.MediaMetadataTest do
       with_cover =
         publish_with(
           user,
-          [upload_image(user, Files.Simulation.image_file(), %{"primary_image" => true})],
+          # other bytes than the first upload: the same ones would be one stored file, which has no flag
+          [
+            upload_image(user, Enum.at(Files.Simulation.image_files(), 3), %{
+              "primary_image" => true
+            })
+          ],
           title: "A thread",
           group: group
         )

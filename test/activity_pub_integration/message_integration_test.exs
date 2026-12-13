@@ -46,16 +46,19 @@ defmodule Bonfire.Federate.ActivityPub.MessageIntegrationTest do
     key = Fasp.Keys.generate()
 
     {:ok, peer} =
-      Bonfire.Fasp.Adapter.insert_peer(%Fasp.Peer{
-        role: :client,
-        base_url: @fasp_base,
-        local_id: Fasp.Keys.generate_id(),
-        remote_id: "our-id-at-the-fasp",
-        private_key: Fasp.Keys.generate(),
-        remote_public_key: {:ed_pub, :ed25519, elem(key, 2)},
-        capabilities: [%{"id" => "rms", "version" => "0.1"}],
-        state: :registered
-      })
+      Bonfire.Fasp.Adapter.insert_peer(
+        # built at runtime, so this file compiles without the FASP libraries (its tests that need them are tagged `:fasp`)
+        struct(Fasp.Peer, %{
+          role: :client,
+          base_url: @fasp_base,
+          local_id: Fasp.Keys.generate_id(),
+          remote_id: "our-id-at-the-fasp",
+          private_key: Fasp.Keys.generate(),
+          remote_public_key: {:ed_pub, :ed25519, elem(key, 2)},
+          capabilities: [%{"id" => "rms", "version" => "0.1"}],
+          state: :registered
+        })
+      )
 
     Process.put(:ssrf_allow_hosts, ["fasp.example.com:443"])
 
@@ -404,6 +407,7 @@ defmodule Bonfire.Federate.ActivityPub.MessageIntegrationTest do
       {:ok, actor: actor}
     end
 
+    @tag :fasp
     test "a provider that lists the type gets one store job for the post, with the AP id and every row it takes, and no local job",
          %{
            actor: actor
@@ -428,6 +432,7 @@ defmodule Bonfire.Federate.ActivityPub.MessageIntegrationTest do
       assert RemoteMedia.pending?(RemoteMedia.mark_pending(a, :public))
     end
 
+    @tag :fasp
     test "a row whose knob says :local_cache is stored here: a local job and no store job", %{
       actor: actor
     } do
@@ -446,6 +451,7 @@ defmodule Bonfire.Federate.ActivityPub.MessageIntegrationTest do
       assert RemoteMedia.pending?(RemoteMedia.mark_pending(a, :public))
     end
 
+    @tag :fasp
     test "a post to followers only is not sent to the provider: a local job and no store job", %{
       actor: actor
     } do
@@ -495,6 +501,7 @@ defmodule Bonfire.Federate.ActivityPub.MessageIntegrationTest do
       refute RemoteMedia.pending?(RemoteMedia.mark_pending(b, :public))
     end
 
+    @tag :fasp
     test "a provider that lists only another type is as no provider: the fallback knob decides",
          %{
            actor: actor
@@ -510,6 +517,7 @@ defmodule Bonfire.Federate.ActivityPub.MessageIntegrationTest do
       assert id == a.id
     end
 
+    @tag :fasp
     test "a row that already has a hold with the provider is not sent again", %{actor: actor} do
       peer = provider!(["image/png"])
       fasp_cache_public_images!()

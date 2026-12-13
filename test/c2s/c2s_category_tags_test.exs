@@ -230,6 +230,28 @@ defmodule Bonfire.Federate.ActivityPub.C2SCategoryTagsTest do
       assert {:error, _} = Bonfire.Classify.Categories.get("music", skip_boundary_check: true)
     end
 
+    # a category of its own: the fixtures migration has already made the default ones, and one made already skips the check on its parent
+    if !Bonfire.Common.Extend.extension_enabled?(:bonfire_label),
+      do: @tag(skip: "needs bonfire_label")
+
+    test "is tagged with a new label under the \"Events\" label when its value is one the instance makes a label, though the poster may not create under that label",
+         %{conn: conn, user: user, username: username} do
+      Process.put(
+        [:bonfire_gatherings, Bonfire.Gatherings.Events, :categories],
+        BALLET: [name: "Ballet", icon: "ph:person-simple-run-fill", label: true]
+      )
+
+      conn = post_event(conn, user, username, [%{"type" => "Category", "name" => "Ballet"}])
+
+      assert conn.status == 201
+
+      assert [label] = conn |> posted_activity() |> tagged_categories()
+      assert label.type == :label
+
+      assert repo().preload(label, :tree).tree.parent_id ==
+               Bonfire.Gatherings.EventCategories.events_label_id()
+    end
+
     test "has a new local topic tagged for a Category tag with no id",
          %{conn: conn, user: user, username: username} do
       conn = post_event(conn, user, username, [%{"type" => "Category", "name" => "Poetry"}])
