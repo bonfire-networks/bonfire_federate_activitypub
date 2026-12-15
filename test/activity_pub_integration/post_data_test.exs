@@ -738,6 +738,31 @@ defmodule Bonfire.Federate.ActivityPub.PostDataTest do
              "Expected hashtag link to carry rel=tag in AP content, got: #{content}"
     end
 
+    test "an HTML body that starts with a tag keeps its hashtag link and its rel in the AP content, without a script" do
+      user = fake_user!()
+
+      {:ok, post} =
+        Posts.publish(
+          current_user: user,
+          post_attrs: %{
+            post_content: %{html_body: "<p>post with #bonfire hashtag</p><script>x()</script>"}
+          },
+          boundary: "public"
+        )
+
+      {:ok, ap_activity} = Bonfire.Federate.ActivityPub.Outgoing.push_now!(post)
+      content = ap_activity.object.data["content"]
+
+      # the positive first, so empty content cannot pass the refute below
+      assert content =~ ~r/<a [^>]*href=[^>]*>#?<?[^<]*bonfire/i,
+             "Expected the hashtag as a link in AP content, got: #{content}"
+
+      assert content =~ ~r/rel="[^"]*\btag\b/,
+             "Expected hashtag link to carry rel=tag in AP content, got: #{content}"
+
+      refute content =~ "<script"
+    end
+
     test "GH #1754 - mention AP tag name has @ prefix as Mastodon expects" do
       me = fake_user!()
       mentioned = fake_user!()
