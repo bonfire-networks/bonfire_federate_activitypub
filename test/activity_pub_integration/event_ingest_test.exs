@@ -433,6 +433,35 @@ if Bonfire.Common.Extend.extension_enabled?(:bonfire_gatherings) do
                  )
       end
 
+      test "its name, summary and body are stored without a script or event handler" do
+        id = "#{@actor}/objects/#{Needle.UID.generate()}"
+
+        assert {:ok, %Event{id: event_id}} =
+                 receive_wrapped(
+                   "Create",
+                   event_object(
+                     id,
+                     "<b>Safe name</b><script>alert(1)</script>",
+                     "2030-06-01T17:00:00Z",
+                     %{
+                       "summary" => "<b>Safe summary</b><script>alert(2)</script>",
+                       "content" => "<p onclick=\"alert(3)\">ok</p><script>alert(4)</script>"
+                     }
+                   )
+                 )
+
+        content = native_event!(event_id).post_content
+
+        # the positive first, so an event that stored nothing cannot pass the refutes below
+        assert content.name =~ "Safe name"
+        assert content.html_body =~ "ok"
+
+        for stored <- [content.name, content.summary, content.html_body] do
+          refute stored =~ "<script"
+          refute stored =~ "onclick"
+        end
+      end
+
       test "with no end and a time zone, keeps the zone and has no end" do
         id = "#{@actor}/objects/#{Needle.UID.generate()}"
 

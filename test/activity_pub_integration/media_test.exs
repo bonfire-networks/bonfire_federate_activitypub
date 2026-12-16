@@ -544,7 +544,11 @@ defmodule Bonfire.Federate.ActivityPub.MediaTest do
 
       assert {:ok, updated_post} =
                Bonfire.Federate.ActivityPub.Incoming.receive_activity(update)
-               |> repo().maybe_preload([:post_content, :media])
+               # forced: the update leaves its media loaded, without the cover flag
+               |> repo().maybe_preload(
+                 [:post_content, {:media, Bonfire.Files.media_preloader()}],
+                 force: true
+               )
 
       # Verify content was updated
       assert updated_post.post_content.html_body =~ "Updated post with different media"
@@ -602,7 +606,11 @@ defmodule Bonfire.Federate.ActivityPub.MediaTest do
 
       assert {:ok, final_post} =
                Bonfire.Federate.ActivityPub.Incoming.receive_activity(second_update)
-               |> repo().maybe_preload([:post_content, :media])
+               # forced: the update leaves its media loaded, without the cover flag
+               |> repo().maybe_preload(
+                 [:post_content, {:media, Bonfire.Files.media_preloader()}],
+                 force: true
+               )
 
       # Verify content was updated again
       assert final_post.post_content.html_body =~ "New update with new image as primary"
