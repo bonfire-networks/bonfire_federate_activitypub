@@ -237,7 +237,7 @@ defmodule Bonfire.Federate.ActivityPub.RemoteModerationApplyNowUITest do
     end
   end
 
-  # from a reported post on the group's moderation page, which shows its author's ghost, silence and block buttons given the group as scope
+  # from a reported post on the group's moderation page, whose dialog to limit or block its author is given the group as scope
   describe "banning from the group" do
     setup %{post: post} do
       Process.put([:bonfire, :default_pagination_limit], 10)
@@ -252,11 +252,11 @@ defmodule Bonfire.Federate.ActivityPub.RemoteModerationApplyNowUITest do
       {:ok, author: author}
     end
 
-    defp open_ban(conn, group, author, type \\ "Silence") do
+    defp open_ban(conn, group, author) do
       conn
       |> visit("/group/#{group.character.username}/settings/moderation")
       |> wait_async()
-      |> click_button("[data-role=open_modal]", "#{type} #{author.profile.name}")
+      |> click_button("[data-role=open_modal]", "Block or unblock #{author.profile.name}")
     end
 
     defp silenced_in_group?(author, group) do
@@ -266,8 +266,7 @@ defmodule Bonfire.Federate.ActivityPub.RemoteModerationApplyNowUITest do
     test "ticked, keeps them out here at once", %{conn: conn, group: group, author: author} do
       conn
       |> open_ban(group, author)
-      |> assert_has("[data-role=group_block]")
-      |> within("[data-role=group_block]", &tick/1)
+      |> within("[data-limit-moderator=silence] [data-role=group_block]", &tick/1)
       |> click_button("[data-role=block_from_group]", "Silence in the group")
 
       assert silenced_in_group?(author, group), "silenced at once"
@@ -281,8 +280,10 @@ defmodule Bonfire.Federate.ActivityPub.RemoteModerationApplyNowUITest do
     } do
       conn
       |> open_ban(group, author)
-      |> assert_has("[data-role=group_block]")
-      |> within("[data-role=group_block]", &assert_has(&1, @apply_now))
+      |> within(
+        "[data-limit-moderator=silence] [data-role=group_block]",
+        &assert_has(&1, @apply_now)
+      )
       |> click_button("[data-role=block_from_group]", "Silence in the group")
 
       assert [_] = sent("Block", my_ap_id)
@@ -297,8 +298,10 @@ defmodule Bonfire.Federate.ActivityPub.RemoteModerationApplyNowUITest do
       my_ap_id: my_ap_id
     } do
       conn
-      |> open_ban(group, author, "Ghost")
-      |> refute_has("[data-role=group_block]")
+      |> open_ban(group, author)
+      |> assert_has("[data-limit-moderator=silence] [data-role=group_block]")
+      |> refute_has("[data-limit-moderator=ghost] [data-role=group_block]")
+      |> assert_has("[data-limit=ghost] [data-role=ghost]")
 
       assert sent("Block", my_ap_id) == []
     end

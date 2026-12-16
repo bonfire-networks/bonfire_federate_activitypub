@@ -39,8 +39,8 @@ defmodule Bonfire.Federate.ActivityPub.BlockUnfollowCheckboxUITest do
     |> visit(Bonfire.Common.URIs.path(follower))
     |> wait_async()
     |> within(
-      "[data-id='hero_more_actions-profile_hero'] [data-role='ghost_modal']",
-      &click_button(&1, "Ghost #{e(follower, :profile, :name, nil)}")
+      "[data-id='hero_more_actions-profile_hero'] [data-role='block_modal']",
+      &click_button(&1, "Limit or block")
     )
   end
 
@@ -51,10 +51,15 @@ defmodule Bonfire.Federate.ActivityPub.BlockUnfollowCheckboxUITest do
   } do
     conn
     |> open_ghost_form(follower)
-    |> check(
-      "[data-role=also_unfollow_and_notify]",
-      Bonfire.UI.Boundaries.BlockUnfollowNotifyLive.offer(:ghost),
-      exact: false
+    # each of the three choices has its own checkbox
+    |> within(
+      "[data-limit=ghost]",
+      &check(
+        &1,
+        "[data-role=also_unfollow_and_notify]",
+        Bonfire.UI.Boundaries.BlockUnfollowNotifyLive.offer(:ghost),
+        exact: false
+      )
     )
     |> click_button("[data-role=ghost]", "Ghost")
     |> assert_has("[role=alert]", text: "ghosted")
@@ -69,10 +74,45 @@ defmodule Bonfire.Federate.ActivityPub.BlockUnfollowCheckboxUITest do
   } do
     conn
     |> open_ghost_form(follower)
-    |> assert_has("[data-role=also_unfollow_and_notify]")
+    |> assert_has("[data-limit=ghost] [data-role=also_unfollow_and_notify]")
     |> click_button("[data-role=ghost]", "Ghost")
     |> assert_has("[role=alert]", text: "ghosted")
 
     assert Follows.following?(follower, me)
+  end
+
+  test "their whole instance can be limited from the same menu, with no follow to undo", %{
+    conn: conn,
+    follower: follower
+  } do
+    host = URI.parse(@remote).host
+
+    conn
+    |> visit(Bonfire.Common.URIs.path(follower))
+    |> wait_async()
+    |> within(
+      "[data-id='hero_more_actions-profile_hero'] [data-role='block_instance_modal']",
+      &click_button(&1, "Limit or block #{host}")
+    )
+    |> assert_has("[data-role=limit_or_block] label", text: "posts, mentions or messages from anyone there")
+    |> refute_has("[data-role=also_unfollow_and_notify]")
+    |> click_button("[data-role=silence]", "Silence")
+    |> assert_has("[role=alert]", text: "silenced")
+
+    conn
+    |> visit("/silenced")
+    |> assert_has("#circle_members", text: host)
+
+    # the dialog knows, and can undo it
+    conn
+    |> visit(Bonfire.Common.URIs.path(follower))
+    |> wait_async()
+    |> within(
+      "[data-id='hero_more_actions-profile_hero'] [data-role='block_instance_modal']",
+      &click_button(&1, "Limit or block #{host}")
+    )
+    |> assert_has("[data-role=limit_active]", text: "On")
+    |> click_button("[data-role=unsilence]", "Unsilence")
+    |> assert_has("[role=alert]", text: "unsilenced")
   end
 end
