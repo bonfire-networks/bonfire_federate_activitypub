@@ -4,7 +4,7 @@ defmodule Bonfire.Federate.ActivityPub.EmojiReactIntegrationTest do
   # (FEP-c0e0), and a remote custom emoji keeps its image
   use Bonfire.Federate.ActivityPub.DataCase
 
-  # the `:todo` tests are the RED baseline for re-enabling emoji reactions, parked until then (team-docs/plans/emoji-reactions.md)
+  # the `:todo` tests are the RED baseline for re-enabling emoji reactions, parked until then
 
   import Bonfire.Files.Simulation
   import Tesla.Mock

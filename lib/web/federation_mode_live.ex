@@ -12,6 +12,14 @@ defmodule Bonfire.Federate.ActivityPub.Web.FederationModeLive do
   """
   use Bonfire.UI.Common.Web, :stateless_component
 
+  Bonfire.Common.Settings.declare_settings_category(:federation_settings,
+    name: l("Federation settings"),
+    parent: :federation,
+    link: "/settings/instance/bonfire_federate_activitypub",
+    scopes: [:instance],
+    order: 0
+  )
+
   # on the instance page only (a widget of the instance scope shows nowhere else): the safety page renders it itself for a user or account
   declare_settings_component(l("Federation"),
     icon: "eos-icons:network",

@@ -2,7 +2,7 @@ defmodule Bonfire.Federate.ActivityPub.FollowFanoutTest do
   @moduledoc """
   A `Follow` (and the `Undo` that retracts it) is for the account being followed, and nobody else.
 
-  It used to go to every remote follower of the person following too: `basic_follow_data/2` addressed it to `as:Public`, and `APPublisher` fans out any public activity to all followers. So one Follow from an account with N remote followers cost 1 + N deliveries, which an account migration multiplies by the size of the following list (fedizen.net, 2026-10-09: ~108 re-follows × ~515 follower inboxes = 55k queued jobs, two days of outgoing lag). See team-docs/postmortems/2026-10-09-follow-fanout-outgoing-backlog.md
+  It used to go to every remote follower of the person following too: `basic_follow_data/2` addressed it to `as:Public`, and `APPublisher` fans out any public activity to all followers. So one Follow from an account with N remote followers cost 1 + N deliveries, which an account migration multiplies by the size of the following list (fedizen.net, 2026-10-09: ~108 re-follows × ~515 follower inboxes = 55k queued jobs, two days of outgoing lag).
 
   Each follower here is alone on their host, so the publisher addresses their own `/inbox` rather than a shared one, which is the GoToSocial shape that made it so costly.
   """

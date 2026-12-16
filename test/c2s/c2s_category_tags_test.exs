@@ -376,7 +376,7 @@ defmodule Bonfire.Federate.ActivityPub.C2SCategoryTagsTest do
       assert ["bar description", "foo description"] == Enum.sort(summaries)
     end
 
-    # records the defaults of open point 3a of `plans/events-categories.md`: the poster is the creator of the topic, so holds `:administer` and may tag it, and the default boundary of a top-level topic lets every local user follow it but not tag it
+    # records the defaults: the poster is the creator of the topic, so holds `:administer` and may tag it, and the default boundary of a top-level topic lets every local user follow it but not tag it
     test "creates a topic that its poster may tag, the instance's moderators administer, and any other local user may follow but not tag",
          %{conn: conn, user: user, username: username} do
       other = fake_user!()

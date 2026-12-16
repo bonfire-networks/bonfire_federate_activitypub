@@ -1,6 +1,6 @@
 defmodule Bonfire.Federate.ActivityPub.FollowersCollectionPagingTest do
   @moduledoc """
-  T3 (team-docs/plans/ap-followers-collections-tdd.md): the Bonfire adapter side of the
+  T3: the Bonfire adapter side of the
   `followers` / `following` collections.
 
   - T3-a: paging + counting happen in SQL (`Follows.page_follower_ids/2`, `count_followers/2`,

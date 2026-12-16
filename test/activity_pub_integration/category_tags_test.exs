@@ -1,6 +1,6 @@
 defmodule Bonfire.Federate.ActivityPub.CategoryTagsTest do
   @moduledoc """
-  The tags of an `Event` that arrives from a remote actor (S2S). See `plans/events-categories.md`.
+  The tags of an `Event` that arrives from a remote actor (S2S).
 
   Without `bonfire_gatherings`, nothing models an `Event`, so it is stored as an `APActivity` with the raw AS2 json; with it, as a native `Bonfire.Gatherings.Event`. Either way the items of its `tag` have to become real tags.
   """
