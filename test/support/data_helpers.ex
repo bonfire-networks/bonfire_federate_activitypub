@@ -1,6 +1,7 @@
 defmodule Bonfire.Federate.ActivityPub.DataHelpers do
   use Bonfire.Common.Utils
   import Bonfire.Me.Fake
+  import ExUnit.Assertions, only: [assert: 2]
 
   @remote_instance "https://mocked.local"
   @remote_actor @remote_instance <> "/users/karen"
@@ -153,6 +154,35 @@ defmodule Bonfire.Federate.ActivityPub.DataHelpers do
 
   defp recipient(actor) do
     actor
+  end
+
+  @doc """
+  Does to the remote rows with the given AP ids what `ActivityPub.Pruner` does once they are old enough: deletes them from the ActivityPub tables, and from the cache that served them, while Bonfire keeps its own copies. It runs the real pruner with a retention of -1 days, so it prunes every remote row of a type the pruner takes (posts and activities, not actors), not only the given ones.
+
+  Asserts, as controls, that each was held before and is gone after.
+  """
+  def prune_ap_rows!(ap_ids) do
+    held =
+      for id <- List.wrap(ap_ids) do
+        assert {:ok, object} = ActivityPub.Object.get_cached(ap_id: id),
+               "control: #{id} was held before pruning"
+
+        object
+      end
+
+    ActivityPub.Pruner.prune_objects(
+      prune_orphaned_activities: true,
+      remote_post_retention_days: -1
+    )
+
+    Enum.each(held, &ActivityPub.Object.invalidate_cache/1)
+
+    for id <- List.wrap(ap_ids) do
+      assert {:error, :not_found} = ActivityPub.Object.get_cached(ap_id: id),
+             "control: #{id} is pruned"
+    end
+
+    :ok
   end
 
   def remote_actor_json(actor \\ @remote_actor) do

@@ -116,6 +116,18 @@ defmodule Bonfire.Federate.ActivityPub.Incoming do
     receive_activity(activity, %{data: %{"type" => "Member", "id" => member_url}})
   end
 
+  # An `Undo` that names the undone Like/Follow/Announce by its id alone: if we kept the edge's `Peered` URI (`save_edge_canonical_uri/2`) we undo that edge here, since the activity's AP row may be pruned and its origin cannot be asked for it (that refetch is what the clause below does)
+  def receive_activity(%{data: %{"type" => "Undo", "object" => undone_id}} = activity)
+      when is_binary(undone_id) do
+    case undo_edge_by_ap_id(activity, undone_id) do
+      {:ok, _} = done ->
+        done
+
+      _ ->
+        receive_activity_fetching_object(activity, undone_id)
+    end
+  end
+
   def receive_activity(
         %{
           data: %{
@@ -124,6 +136,150 @@ defmodule Bonfire.Federate.ActivityPub.Incoming do
         } = activity
       )
       when is_binary(object_id) do
+    receive_activity_fetching_object(activity, object_id)
+  end
+
+  def receive_activity(
+        %{
+          data: %{
+            "object" => [object_id_1 | _] = object_ids
+          }
+        } = activity
+      )
+      when is_binary(object_id_1) do
+    receive_activity_fetching_objects(activity, object_ids)
+  end
+
+  def receive_activity(
+        %{
+          data: %{
+            "object" => object
+          }
+        } = activity
+      ) do
+    info("AP - case #1 when the object comes to us embedded in the activity")
+
+    receive_activity(activity, object)
+  end
+
+  def receive_activity(
+        %{
+          data: %{
+            "id" => _
+          }
+        } = activity
+      ) do
+    info("AP - case #2 when the activity has no `object` (like with Question)")
+
+    receive_activity(activity, nil)
+  end
+
+  @edge_verbs %{
+    "Like" => {Bonfire.Data.Social.Like, Bonfire.Social.Likes},
+    "Announce" => {Bonfire.Data.Social.Boost, Bonfire.Social.Boosts},
+    "Follow" => {Bonfire.Data.Social.Follow, Bonfire.Social.Graph.Follows}
+  }
+
+  @doc """
+  Keeps the AP id of an incoming Like, Announce or Follow as the `Peered` canonical URI of the edge it made, so a later `Undo` that names it by its id alone (`undo_edge_by_ap_id/2`) can find the edge once the activity's AP row is pruned.
+
+  Limitations: costs one `Peered` insert (plus a Peer get-or-create) per incoming Like, Announce or Follow; does nothing for other activity types, for a local activity, or when `edge` is not the Like/Boost/Follow it made (eg. a follow request); edges made before this was kept have no URI.
+  """
+  def save_edge_canonical_uri(%{data: %{"type" => type, "id" => ap_id}} = activity, %struct{
+        id: edge_id
+      })
+      when is_map_key(@edge_verbs, type) and is_binary(ap_id) and is_binary(edge_id) do
+    {edge_schema, _context} = Map.fetch!(@edge_verbs, type)
+
+    if struct == edge_schema and e(activity, :local, nil) != true do
+      Bonfire.Federate.ActivityPub.Peered.save_canonical_uri(edge_id, ap_id, type: :object)
+      |> debug("saved canonical uri for the edge")
+    end
+  end
+
+  def save_edge_canonical_uri(_activity, _edge), do: nil
+
+  @doc """
+  Takes back the Like, Announce or Follow that an incoming `Undo` names by its AP id alone, found by the `Peered` URI saved for its edge (`save_edge_canonical_uri/2`). Done only when the edge was made by the Undo's actor.
+
+  A Follow of a group we host that made a membership is found through that membership, and undone as an embedded `Undo` of it is: the membership goes with the follow and the group tells its other members.
+
+  Limitations: finds nothing (`{:error, :not_found}`, and the caller carries on as before) for an edge made before its URI was kept, and for a Follow of a group we host that made no membership (the person already followed, or joined first), as the URI is linked to one record only.
+  """
+  def undo_edge_by_ap_id(activity, undone_id) when is_binary(undone_id) do
+    with edge_id when is_binary(edge_id) <- AdapterUtils.pointer_id_from_ap_object(undone_id),
+         {:ok, subject} <- AdapterUtils.activity_character(activity),
+         {:ok, _} = done <- undo_linked_record(activity, subject, edge_id, undone_id) do
+      done
+    else
+      other ->
+        debug(other, "found no edge of the Undo's actor to undo by the AP id #{undone_id}")
+        {:error, :not_found}
+    end
+  end
+
+  defp undo_linked_record(activity, subject, record_id, undone_id) do
+    case repo().get(Bonfire.Data.Edges.Edge, record_id) do
+      %{subject_id: subject_id, object_id: object_id, table_id: table_id}
+      when is_binary(subject_id) ->
+        with {_schema, context} <-
+               Enum.find_value(@edge_verbs, fn {_verb, {schema, _} = found} ->
+                 if Types.table_id(schema) == table_id, do: found
+               end),
+             true <- id(subject) == subject_id,
+             {:ok, object} <- Bonfire.Common.Needles.get(object_id, skip_boundary_check: true) do
+          undo_edge(context, subject, object)
+        end
+
+      _ ->
+        undo_membership_follow(activity, subject, record_id, undone_id)
+    end
+  end
+
+  # A Follow of a group we host is linked to the membership it made, not to its follow edge (one URI names one record): the Undo goes the way an embedded one does, which also removes the membership and tells the group
+  defp undo_membership_follow(activity, subject, encircle_id, undone_id) do
+    with %{circle_id: circle_id, subject_id: subject_id} when is_binary(subject_id) <-
+           repo().get(Bonfire.Data.AccessControl.Encircle, encircle_id),
+         true <- id(subject) == subject_id,
+         group_id when is_binary(group_id) <-
+           Utils.maybe_apply(Bonfire.Classify.Categories, :group_of_members_circle, [circle_id]),
+         {:ok, group_actor} <- ActivityPub.Actor.get_cached(pointer: group_id) do
+      receive_activity(activity, %{
+        data: %{
+          "type" => "Follow",
+          "id" => undone_id,
+          "actor" => e(activity.data, "actor", nil),
+          "object" => group_actor.ap_id
+        }
+      })
+    end
+  end
+
+  defp undo_edge(Bonfire.Social.Likes, subject, object),
+    do:
+      Utils.maybe_apply(Bonfire.Social.Likes, :unlike, [
+        subject,
+        object,
+        [skip_boundary_check: true, skip_federation: true]
+      ])
+
+  defp undo_edge(Bonfire.Social.Boosts, subject, object),
+    do:
+      Utils.maybe_apply(Bonfire.Social.Boosts, :unboost, [
+        subject,
+        object,
+        [skip_boundary_check: true, skip_federation: true]
+      ])
+
+  defp undo_edge(Bonfire.Social.Graph.Follows, subject, object),
+    do:
+      Utils.maybe_apply(Bonfire.Social.Graph.Follows, :unfollow, [
+        subject,
+        object,
+        [incoming: true]
+      ])
+
+  defp receive_activity_fetching_object(activity, object_id) do
     is_deleted? =
       is_in(e(activity.data, "type", nil), ["Delete", "Tombstone"])
 
@@ -166,14 +322,7 @@ defmodule Bonfire.Federate.ActivityPub.Incoming do
     end
   end
 
-  def receive_activity(
-        %{
-          data: %{
-            "object" => [object_id_1 | _] = object_ids
-          }
-        } = activity
-      )
-      when is_binary(object_id_1) do
+  defp receive_activity_fetching_objects(activity, object_ids) do
     info(
       "AP - we have a list of object IDs - fetch the #{activity.data["id"]} activity's object data from URIs when we only have AP IDs: #{inspect(object_ids)}"
     )
@@ -198,30 +347,6 @@ defmodule Bonfire.Federate.ActivityPub.Incoming do
         receive_activity(activity, objects)
         |> debug("received activity on #{repo()}...")
     end
-  end
-
-  def receive_activity(
-        %{
-          data: %{
-            "object" => object
-          }
-        } = activity
-      ) do
-    info("AP - case #1 when the object comes to us embedded in the activity")
-
-    receive_activity(activity, object)
-  end
-
-  def receive_activity(
-        %{
-          data: %{
-            "id" => _
-          }
-        } = activity
-      ) do
-    info("AP - case #2 when the activity has no `object` (like with Question)")
-
-    receive_activity(activity, nil)
   end
 
   def receive_activity(activity, object) when is_map(object) and not is_map_key(object, :data) do
@@ -572,7 +697,9 @@ defmodule Bonfire.Federate.ActivityPub.Incoming do
     # whether we hold the object at all, whoever may see it
     if ap_id && Bonfire.Common.Needles.exists?(ap_id, skip_boundary_check: true) do
       warn(ap_id, "Already exists locally")
+
       Bonfire.Common.Needles.get(ap_id, skip_boundary_check: true)
+      |> relink_existing(object, activity)
     else
       # whichever path brought the object here (any match, a fallback, a list re-dispatched), it is made only by who may make it, and as its owner when the owner vouched for it
       with :ok <- check_creator_owns_object(activity, object),
@@ -580,6 +707,25 @@ defmodule Bonfire.Federate.ActivityPub.Incoming do
         create_object(ap_id, module, character, activity, object)
       end
     end
+  end
+
+  # An object we already hold is fetched again, typically once `ActivityPub.Pruner` deleted its `ap_object` row: the new row has no `pointer_id`, so every lookup keyed on it would keep missing the object. Linking it is the same work as for a new object (`link_ap_object/3`), except that nothing is created.
+  # Limitations: only for a remote object whose existing local object was found (`{:ok, _}`); a local object (C2S) is left as it is, and nothing is linked when the incoming object has no `ap_object` row of its own to link.
+  defp relink_existing(existing, object, activity) do
+    existing_id =
+      case existing do
+        {:ok, found} -> id(found)
+        _ -> nil
+      end
+
+    if existing_id && !e(activity, :local, false) do
+      link_ap_object(object, existing_id,
+        activity: activity,
+        previous_pointer_id: e(object, :pointer_id, nil)
+      )
+    end
+
+    existing
   end
 
   defp create_object(ap_id, module, character, activity, object) do
@@ -874,6 +1020,9 @@ defmodule Bonfire.Federate.ActivityPub.Incoming do
         end
       end
       |> debug("pointer_id update")
+
+      # a Like/Announce/Follow is an edge no `link_ap_object` ever links, and its AP row is what the pruner deletes: keep its AP id with the edge, for an `Undo` that names it by id alone
+      save_edge_canonical_uri(activity, pointable_object)
 
       # an Update can also REOPEN a thread it previously closed, which a create cannot
       maybe_apply_comments_enabled(character, object, id || pointable_object_id,

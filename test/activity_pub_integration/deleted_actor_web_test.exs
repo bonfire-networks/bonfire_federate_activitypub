@@ -38,6 +38,22 @@ defmodule Bonfire.Federate.ActivityPub.DeletedActorWebTest do
     end
   end
 
+  # a deleted actor answers 410 Gone with its Tombstone as the body, in the AP content type
+  defp assert_gone_tombstone(path) do
+    conn = fetch_unsigned(path)
+    assert conn.status == 410, "#{path} answered #{conn.status}, not 410"
+    assert [content_type | _] = Plug.Conn.get_resp_header(conn, "content-type")
+    assert content_type =~ "application/activity+json"
+    assert %{"type" => "Tombstone"} = Jason.decode!(conn.resp_body)
+  end
+
+  # a live actor answers 200
+  defp assert_served_live(path, type) do
+    conn = fetch_unsigned(path)
+    assert conn.status == 200, "#{path} answered #{conn.status}, not 200"
+    assert %{"type" => ^type} = Jason.decode!(conn.resp_body)
+  end
+
   defp federated_group!(creator) do
     Simulate.fake_group!(creator, %{
       membership: "open",
@@ -54,22 +70,22 @@ defmodule Bonfire.Federate.ActivityPub.DeletedActorWebTest do
 
     assert {:ok, %{username: username}} = ActivityPub.Actor.get_cached(pointer: group)
 
-    assert %{"type" => "Group"} = fetch_actor_json("/pub/actors/#{username}"),
-           "control: before archiving the group is served"
+    # control: before archiving the group is served (200)
+    assert_served_live("/pub/actors/#{username}", "Group")
 
     assert {:ok, _} = Categories.soft_delete(group, creator)
 
-    assert %{"type" => "Tombstone"} = fetch_actor_json("/pub/actors/#{username}")
+    assert_gone_tombstone("/pub/actors/#{username}")
 
-    assert %{"type" => "Tombstone"} = fetch_actor_json("/pub/group/#{id(group)}"),
-           "an archived group still served as itself never lets a peer verify the Delete that announces it"
+    # an archived group still served as itself never lets a peer verify the Delete that announces it
+    assert_gone_tombstone("/pub/group/#{id(group)}")
 
     assert {:ok, _} = Categories.unarchive(id(group), creator)
 
-    assert %{"type" => "Group"} = fetch_actor_json("/pub/actors/#{username}")
+    assert_served_live("/pub/actors/#{username}", "Group")
 
-    assert %{"type" => "Group"} = fetch_actor_json("/pub/group/#{id(group)}"),
-           "the tombstone outlived the archive, so the restored group still reads as gone"
+    # the tombstone outlived the archive if the restored group still reads as gone
+    assert_served_live("/pub/group/#{id(group)}", "Group")
   end
 
   test "a deleted user is served as a Tombstone by username and by id" do
@@ -78,15 +94,15 @@ defmodule Bonfire.Federate.ActivityPub.DeletedActorWebTest do
     # the actor exists for AP before it is deleted, as it does for any user a peer has fetched
     assert {:ok, %{username: username}} = ActivityPub.Actor.get_cached(pointer: user)
 
-    assert %{"type" => "Person"} = fetch_actor_json("/pub/person/#{id(user)}"),
-           "control: before deletion the id URL serves the user"
+    # control: before deletion the id URL serves the user (200)
+    assert_served_live("/pub/person/#{id(user)}", "Person")
 
     Oban.Testing.with_testing_mode(:inline, fn ->
       assert {:ok, _} = Bonfire.Me.Users.enqueue_delete(user)
     end)
 
-    assert %{"type" => "Tombstone"} = fetch_actor_json("/pub/actors/#{username}"),
-           "the username URL, which a peer holding the username form fetches, answered something other than the tombstone"
+    # the username URL is what a peer holding the username form fetches
+    assert_gone_tombstone("/pub/actors/#{username}")
 
     # holds only if a deleted user keeps its pointer row, as a deleted group does: today the row is deleted, which sets the tombstone's `pointer_id` to null, so the id URL finds the tombstone by its AP id instead
     # user_id = id(user)
@@ -94,8 +110,8 @@ defmodule Bonfire.Federate.ActivityPub.DeletedActorWebTest do
     #          ActivityPub.Object.get_uncached(ap_id: ap_id),
     #        "the tombstone is not linked to the user's id"
 
-    assert %{"type" => "Tombstone"} = fetch_actor_json("/pub/person/#{id(user)}"),
-           "the id URL, which is the actor's AP id for actors created since the ULID cutoff, answered something other than the tombstone, so a peer holding it never learns the user is gone"
+    # the id URL is the actor's AP id for actors created since the ULID cutoff: a peer holding it never learns the user is gone unless it answers
+    assert_gone_tombstone("/pub/person/#{id(user)}")
   end
 
   test "a deleted group is served as a Tombstone by username and by id" do
@@ -105,16 +121,15 @@ defmodule Bonfire.Federate.ActivityPub.DeletedActorWebTest do
     # the actor exists for AP before it is deleted, as it does for any group a peer has fetched
     assert {:ok, %{username: username}} = ActivityPub.Actor.get_cached(pointer: group)
 
-    assert %{"type" => "Group"} = fetch_actor_json("/pub/group/#{id(group)}"),
-           "control: before deletion the id URL serves the group"
+    # control: before deletion the id URL serves the group (200)
+    assert_served_live("/pub/group/#{id(group)}", "Group")
 
     assert {:ok, _} = Categories.hard_delete(group, current_user: creator)
 
-    assert %{"type" => "Tombstone"} = fetch_actor_json("/pub/actors/#{username}"),
-           "control: the username URL serves the tombstone"
+    assert_gone_tombstone("/pub/actors/#{username}")
 
-    assert %{"type" => "Tombstone"} = fetch_actor_json("/pub/group/#{id(group)}"),
-           "the id URL, which is the actor's AP id for actors created since the ULID cutoff, answered something other than the tombstone, so a peer holding it never learns the group is gone"
+    # the id URL is the actor's AP id for actors created since the ULID cutoff
+    assert_gone_tombstone("/pub/group/#{id(group)}")
   end
 
   # With signed fetches required except for public actors (the default), a deleted actor's Tombstone is served unsigned too, as its public profile was, so a server that doesn't sign its fetches (eg. Lemmy before 1.0) learns it is gone. Only the Tombstone: a deleted post still needs a signature.
@@ -141,11 +156,8 @@ defmodule Bonfire.Federate.ActivityPub.DeletedActorWebTest do
         assert {:ok, _} = Bonfire.Me.Users.enqueue_delete(user)
       end)
 
-      for path <- ["/pub/actors/#{username}", "/pub/person/#{id(user)}"] do
-        conn = fetch_unsigned(path)
-        assert conn.status in 200..299 or conn.status == 410, "#{path} answered #{conn.status}"
-        assert %{"type" => "Tombstone"} = Jason.decode!(conn.resp_body)
-      end
+      for path <- ["/pub/actors/#{username}", "/pub/person/#{id(user)}"],
+          do: assert_gone_tombstone(path)
     end
 
     test "an unsigned fetch of a deleted group gets its Tombstone, by username and by id" do
@@ -155,11 +167,8 @@ defmodule Bonfire.Federate.ActivityPub.DeletedActorWebTest do
 
       assert {:ok, _} = Categories.hard_delete(group, current_user: creator)
 
-      for path <- ["/pub/actors/#{username}", "/pub/group/#{id(group)}"] do
-        conn = fetch_unsigned(path)
-        assert conn.status in 200..299 or conn.status == 410, "#{path} answered #{conn.status}"
-        assert %{"type" => "Tombstone"} = Jason.decode!(conn.resp_body)
-      end
+      for path <- ["/pub/actors/#{username}", "/pub/group/#{id(group)}"],
+          do: assert_gone_tombstone(path)
     end
 
     test "an unsigned fetch of an archived group gets its Tombstone, by username and by id" do
@@ -169,11 +178,8 @@ defmodule Bonfire.Federate.ActivityPub.DeletedActorWebTest do
 
       assert {:ok, _} = Categories.soft_delete(group, creator)
 
-      for path <- ["/pub/actors/#{username}", "/pub/group/#{id(group)}"] do
-        conn = fetch_unsigned(path)
-        assert conn.status in 200..299 or conn.status == 410, "#{path} answered #{conn.status}"
-        assert %{"type" => "Tombstone"} = Jason.decode!(conn.resp_body)
-      end
+      for path <- ["/pub/actors/#{username}", "/pub/group/#{id(group)}"],
+          do: assert_gone_tombstone(path)
     end
 
     test "an unsigned fetch of a deleted post is still refused" do

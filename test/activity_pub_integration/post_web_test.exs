@@ -731,9 +731,10 @@ defmodule Bonfire.Federate.ActivityPub.PostWebTest do
 
       resp = build_conn() |> get("/pub/objects/#{post.id}")
 
-      assert resp.status in [404, 410] or
-               (resp.status == 200 and Jason.decode!(resp.resp_body)["type"] == "Tombstone"),
-             "a deleted post must not be served as live, got #{resp.status}: #{resp.resp_body}"
+      assert resp.status == 410,
+             "a deleted post must answer 410 Gone, got #{resp.status}: #{resp.resp_body}"
+
+      assert Jason.decode!(resp.resp_body)["type"] == "Tombstone"
 
       delete_activity =
         Oban.Testing.all_enqueued(repo(), worker: ActivityPub.Federator.Workers.PublisherWorker)

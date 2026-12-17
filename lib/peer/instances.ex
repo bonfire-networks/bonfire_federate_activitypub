@@ -51,6 +51,44 @@ defmodule Bonfire.Federate.ActivityPub.Instances do
     end)
   end
 
+  @doc """
+  Which of `domains` are already blocked in every way of `block_types` (eg. `[:ghost, :silence]`), as a `MapSet` of the domains: for the whole instance with `scope` `:instance_wide`, else by `scope` (a user) themselves. The batch form of `instance_blocked?/3`, so a big block list can leave out what is already done: one query for the domains' instance circles, then one per block type for which of them a block circle holds.
+
+  Limitations: a domain matches its instance's `display_hostname` as given (so `www.` or letter case can differ); a domain with no instance circle yet counts as not blocked; for a user, only their own blocks count, not the instance's.
+  """
+  def blocked_domains(domains, block_types, scope) when is_list(domains) do
+    # %{host => circle}: blocking an instance encircles its circle, not the Peer
+    circles = get_instance_circles(domains)
+    circle_ids = for {_host, %{id: id}} <- circles, do: id
+
+    blocked_ids =
+      if circle_ids == [] do
+        MapSet.new()
+      else
+        block_types
+        |> List.wrap()
+        |> Enum.map(fn type ->
+          block_circles =
+            if scope == :instance_wide,
+              do: Bonfire.Boundaries.Blocks.instance_wide_circles(type),
+              else: Bonfire.Boundaries.Blocks.user_block_circles(scope, type)
+
+          Utils.maybe_apply(
+            Bonfire.Boundaries.Circles,
+            :encircled_subset,
+            [circle_ids, block_circles],
+            fallback_return: MapSet.new()
+          )
+        end)
+        |> Enum.reduce(&MapSet.intersection/2)
+      end
+
+    for {host, %{id: id}} <- circles,
+        MapSet.member?(blocked_ids, id),
+        into: MapSet.new(),
+        do: host
+  end
+
   def list_by_domains(canonical_uris) do
     query_by_domain(canonical_uris)
     |> repo().many()

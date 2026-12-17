@@ -73,27 +73,8 @@ defmodule Bonfire.Federate.ActivityPub.DeletePrunedRemotePostTest do
     end)
   end
 
-  # what the pruner does to a remote post once it is old enough: its rows in the ActivityPub tables go (the post and the activity that made it), and the cache that served them with them
-  defp prune!(post_id) do
-    held =
-      for id <- [post_id, post_id <> "/activity"],
-          {:ok, object} <- [ActivityPub.Object.get_cached(ap_id: id)],
-          do: object
-
-    assert length(held) == 2, "control: the post and its activity were held"
-
-    ActivityPub.Pruner.prune_objects(
-      prune_orphaned_activities: true,
-      remote_post_retention_days: -1
-    )
-
-    Enum.each(held, &ActivityPub.Object.invalidate_cache/1)
-
-    for id <- [post_id, post_id <> "/activity"] do
-      assert {:error, :not_found} = ActivityPub.Object.get_cached(ap_id: id),
-             "control: #{id} is pruned"
-    end
-  end
+  # what the pruner does to a remote post once it is old enough: its rows in the ActivityPub tables go (the post and the activity that made it)
+  defp prune!(post_id), do: prune_ap_rows!([post_id, post_id <> "/activity"])
 
   defp post_held?(pointer_id),
     do: match?({:ok, _}, Bonfire.Posts.read(pointer_id, skip_boundary_check: true))

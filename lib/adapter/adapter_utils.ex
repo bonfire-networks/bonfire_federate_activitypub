@@ -143,8 +143,8 @@ defmodule Bonfire.Federate.ActivityPub.AdapterUtils do
   end
 
   defp group_of_thread(in_reply_to) when is_binary(in_reply_to) do
-    with {:ok, %{pointer_id: pointer_id}} when is_binary(pointer_id) <-
-           ActivityPub.Object.get_cached(ap_id: in_reply_to),
+    # `pointer_id_from_ap_object/1` also finds a parent whose AP row was pruned
+    with pointer_id when is_binary(pointer_id) <- pointer_id_from_ap_object(in_reply_to),
          {:ok, _object, %{} = group} <-
            maybe_apply(Bonfire.Classify.Categories, :group_of_object, [pointer_id],
              fallback_return: nil
@@ -2809,40 +2809,71 @@ defmodule Bonfire.Federate.ActivityPub.AdapterUtils do
   #   {to, cc}
   # end
 
-  def get_in_reply_to(comment) do
-    reply_to_id = Map.get(comment, :reply_to_id)
+  # TODO: unused, delete once confirmed (no callers; outgoing replies get their `inReplyTo` from `Bonfire.Social.Threads.ap_prepare_context_and_reply_to/1`, which handles pruned AP rows)
+  # def get_in_reply_to(comment) do
+  #   reply_to_id = Map.get(comment, :reply_to_id)
+  #
+  #   if reply_to_id do
+  #     case ActivityPub.Object.get_cached!(pointer: reply_to_id) do
+  #       nil ->
+  #         nil
+  #
+  #       object ->
+  #         object.data["id"]
+  #     end
+  #   else
+  #     nil
+  #   end
+  # end
 
-    if reply_to_id do
-      case ActivityPub.Object.get_cached!(pointer: reply_to_id) do
-        nil ->
-          nil
+  @doc """
+  The ActivityPub id of a Bonfire object or character, even once the AP lib's row for a remote one was pruned (`ActivityPub.Pruner`).
 
-        object ->
-          object.data["id"]
-      end
-    else
-      nil
-    end
-  end
+  Tries, in order: its row in the AP lib (`pointer_id`), its loaded `peered` canonical URI (a remote object's AP id, which Bonfire keeps), its AP actor (only for a character: a local one has no row until it federates), then its `Peered` row looked up. Pass it loaded, with `peered` preloaded where the caller has it: then a pruned remote object costs no more queries than a held one.
 
-  def get_object_ap_id(%{id: id}) do
-    case ActivityPub.Actor.get_cached!(pointer: id) do
-      %{ap_id: id} ->
-        id
-
-      %{data: %{"id" => id}} ->
-        id
-
-      _ ->
-        case ActivityPub.Object.get_cached!(pointer: id) do
-          %{data: %{"id" => id}} -> id
-          e -> error(e)
-        end
+  Returns the id, or `{:error, _}` when there is none (eg. a local post that never federated). Limitations: a remote object whose AP id differs from its canonical URI (none known) gets the URI. Only what is loaded and present counts as known (a loaded `Character`, a loaded `Peered`): a `nil` or missing field can come from a struct that was never preloaded, so when the AP row misses, whether it is a character and its `Peered` URI are each looked up (an `exists?` query and a `Peered` query), unless loaded.
+  """
+  def get_object_ap_id(%{id: id} = object) when is_binary(id) do
+    with nil <- ap_row_id(ActivityPub.Object.get_cached!(pointer: id)),
+         nil <- loaded_canonical_uri(object),
+         nil <- if(character?(object), do: ap_row_id(ActivityPub.Actor.get_cached!(pointer: id))),
+         nil <- looked_up_canonical_uri(object) do
+      error(id, "No AP id found for this object")
     end
   end
 
   def get_object_ap_id(_) do
     {:error, "No valid object provided to get_object_ap_id/1"}
+  end
+
+  defp ap_row_id(%{ap_id: ap_id}) when is_binary(ap_id), do: ap_id
+  defp ap_row_id(%{data: %{"id" => ap_id}}) when is_binary(ap_id), do: ap_id
+  defp ap_row_id(_), do: nil
+
+  defp loaded_canonical_uri(%{peered: %{canonical_uri: uri}}) when is_binary(uri), do: uri
+  defp loaded_canonical_uri(_), do: nil
+
+  # a loaded `Character` says so; anything else (a `character` key is stitched onto many schemas, and nil may mean not preloaded) is checked in the database
+  defp character?(%Bonfire.Data.Identity.Character{}), do: true
+  defp character?(%{character: %Bonfire.Data.Identity.Character{}}), do: true
+  defp character?(%{id: id}), do: character_row?(id)
+
+  defp character_row?(id) do
+    require Ecto.Query
+
+    Ecto.Query.from(c in Bonfire.Data.Identity.Character, where: c.id == ^id)
+    |> repo().exists?()
+  end
+
+  # a loaded `Peered` was already read by `loaded_canonical_uri/1`; anything else (nil may mean not preloaded) is looked up
+  defp looked_up_canonical_uri(%{peered: %Bonfire.Data.ActivityPub.Peered{}}), do: nil
+  defp looked_up_canonical_uri(%{id: id}), do: peered_uri(id)
+
+  defp peered_uri(id) do
+    case Bonfire.Federate.ActivityPub.Peered.get_by_uid(id) do
+      {:ok, %{canonical_uri: uri}} when is_binary(uri) -> uri
+      _ -> nil
+    end
   end
 
   def get_object_ap_id!(object) do
@@ -2889,14 +2920,76 @@ defmodule Bonfire.Federate.ActivityPub.AdapterUtils do
       do: id
 
   def pointer_id_from_ap_object(%{data: %{"id" => uri}}) when is_binary(uri),
-    do: uri |> Bonfire.Federate.ActivityPub.Peered.get_by_uri() ~> id()
+    do: pointer_id_from_peered(Bonfire.Federate.ActivityPub.Peered.get_by_uri(uri))
 
   def pointer_id_from_ap_object(uri) when is_binary(uri),
-    do: uri |> Bonfire.Federate.ActivityPub.Peered.get() ~> id()
+    do: pointer_id_from_peered(Bonfire.Federate.ActivityPub.Peered.get(uri))
 
   def pointer_id_from_ap_object(o) do
     error(o, "Unrecognized AP object format for extracting pointer_id")
     nil
+  end
+
+  # `Peered.get/1` gives an `{:error, :not_found}` for an unknown URI, which is no id
+  defp pointer_id_from_peered(%{id: id}) when is_binary(id), do: id
+  defp pointer_id_from_peered({:ok, %{id: id}}) when is_binary(id), do: id
+  defp pointer_id_from_peered(_), do: nil
+
+  @doc """
+  The AP object of a Bonfire object (a struct or an id) for federating an activity about it, found among the AP lib's rows or else, when `ActivityPub.Pruner` deleted the row of a remote object we still hold, fetched again from its AP id (kept as the `Peered` canonical URI).
+
+  Limitations: the refetch is a network request to the object's origin, so it fails (as `{:error, :not_found}`) when that is gone or unreachable, and nothing is federated then; a local object that never federated has no AP id, so is not found either.
+  """
+  def ap_object_for_federation(object) do
+    with {:error, :not_found} <- Object.get_cached(pointer: object) do
+      refetch_pruned_ap_object(object)
+    end
+  end
+
+  defp refetch_pruned_ap_object(object) do
+    with %{id: id} = loaded when is_binary(id) <- load_with_peered(object),
+         ap_id when is_binary(ap_id) <-
+           get_object_ap_id(loaded),
+         {:ok, %{data: %{"id" => _}} = ap_object} <-
+           ActivityPub.Federator.Fetcher.fetch_object_from_id(ap_id) do
+      {:ok, ap_object}
+    else
+      other ->
+        debug(other, "found no AP object, held or refetched, for #{inspect(Enums.id(object))}")
+        {:error, :not_found}
+    end
+  end
+
+  defp load_with_peered(%{id: _} = object), do: repo().maybe_preload(object, :peered)
+
+  defp load_with_peered(id) when is_binary(id) do
+    case Bonfire.Common.Needles.get(id, skip_boundary_check: true) do
+      {:ok, object} -> load_with_peered(object)
+      _ -> nil
+    end
+  end
+
+  defp load_with_peered(_), do: nil
+
+  @doc """
+  The liked or boosted object an incoming `Undo` names by its AP id: from the AP lib's row, else (once `ActivityPub.Pruner` deleted it) through the `Peered` row of our own copy.
+
+  Limitations: `verb` is only used for the boundary check on the AP-row path, the `Peered` path loads without one (an `Undo` only takes back an edge that exists); returns `{:error, :not_found}` for an object we hold no copy of.
+  """
+  def undone_pointable(user, ap_id, verb) do
+    pointable_opts = [current_user: user, verbs: [verb]]
+
+    with {:ok, object} <- Object.get_cached(ap_id: ap_id) do
+      return_pointable(object, pointable_opts)
+    else
+      _ ->
+        with id when is_binary(id) <-
+               pointer_id_from_ap_object(ap_id) do
+          Bonfire.Common.Needles.get(id, skip_boundary_check: true)
+        else
+          _ -> {:error, :not_found}
+        end
+    end
   end
 
   @doc """
@@ -2916,12 +3009,19 @@ defmodule Bonfire.Federate.ActivityPub.AdapterUtils do
 
   def get_or_create_placeholder(_, _), do: nil
 
-  @doc "The local id of the post that opens the thread an incoming object's `context` names, if we hold it: as the context's collection gave it when it was fetched for this object (`ActivityPub.Federator.Fetcher.context_opener/1`), or the context itself when it is a post, as with Lemmy."
+  @doc """
+  The local id of the post that opens the thread an incoming object's `context` names, if we hold it: as the context's collection gave it when it was fetched for this object (`ActivityPub.Federator.Fetcher.context_opener/1`), or the context itself when it is a post, as with Lemmy.
+
+  Limitations: an opener whose AP row was pruned is found only if we hold it with a `Peered` canonical URI (`pointer_id_from_ap_object/1`); nil otherwise.
+  """
   def thread_opener_id(%{"context" => context}) when is_binary(context) do
     with ap_id when is_binary(ap_id) <-
            ActivityPub.Federator.Fetcher.context_opener(context) || context,
-         {:ok, %{pointer_id: pointer_id}} when is_binary(pointer_id) <-
-           Object.get_cached(ap_id: ap_id) do
+         pointer_id when is_binary(pointer_id) <-
+           (case Object.get_cached(ap_id: ap_id) do
+              {:ok, object} -> pointer_id_from_ap_object(object)
+              _ -> pointer_id_from_ap_object(ap_id)
+            end) do
       pointer_id
     else
       _ -> nil
@@ -2964,20 +3064,32 @@ defmodule Bonfire.Federate.ActivityPub.AdapterUtils do
     end
   end
 
-  def get_pointer_id_by_ap_id(ap_id) do
+  @doc """
+  The Bonfire id of what an AP id stands for: an object, a local actor, or an object whose AP row was pruned (found through `pointer_id_from_ap_object/1`). Returns `nil` when there is none.
+
+  Limitations: a pruned object is found only if Bonfire holds it with a `Peered` canonical URI.
+  """
+  def get_pointer_id_by_ap_id(ap_id) when is_binary(ap_id) do
     case ActivityPub.Object.get_cached(ap_id: ap_id) do
-      {:ok, object} ->
-        object.pointer_id
+      {:ok, %{pointer_id: pointer_id}} when is_binary(pointer_id) ->
+        pointer_id
 
       _ ->
-        # Might be a local actor
-        with {:ok, actor} <- ActivityPub.Actor.get_cached(ap_id: ap_id) do
-          actor.pointer_id
-        else
-          _ -> nil
+        # might be a local actor
+        case ActivityPub.Actor.get_cached(ap_id: ap_id) do
+          {:ok, %{pointer_id: pointer_id}} when is_binary(pointer_id) ->
+            pointer_id
+
+          _ ->
+            case pointer_id_from_ap_object(ap_id) do
+              id when is_binary(id) -> id
+              _ -> nil
+            end
         end
     end
   end
+
+  def get_pointer_id_by_ap_id(_), do: nil
 
   def create_author_object(%{author: nil}) do
     nil
