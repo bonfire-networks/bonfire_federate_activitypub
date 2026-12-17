@@ -94,7 +94,9 @@ defmodule Bonfire.Federate.ActivityPub.BlockUnfollowCheckboxUITest do
       "[data-id='hero_more_actions-profile_hero'] [data-role='block_instance_modal']",
       &click_button(&1, "Limit or block #{host}")
     )
-    |> assert_has("[data-role=limit_or_block] label", text: "posts, mentions or messages from anyone there")
+    |> assert_has("[data-role=limit_or_block] label",
+      text: "posts, mentions or messages from anyone there"
+    )
     |> refute_has("[data-role=also_unfollow_and_notify]")
     |> click_button("[data-role=silence]", "Silence")
     |> assert_has("[role=alert]", text: "silenced")
