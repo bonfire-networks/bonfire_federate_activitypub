@@ -38,6 +38,125 @@ defmodule Bonfire.Federate.ActivityPub.Boundaries.SilenceFeedsPerUserTest do
            )
   end
 
+  # what the pages have: the instance's own id, or on the lists of who is blocked the id of its circle
+  for type <- [:silence, :ghost, :block], given <- [:instance, :circle] do
+    test "a #{type} of an instance can be lifted by the id of its #{given}" do
+      local_user = fake_user!()
+      assert {:ok, instance} = Bonfire.Federate.ActivityPub.Instances.get_or_create(@remote_actor)
+
+      assert {:ok, _} =
+               Bonfire.Boundaries.Blocks.block(instance, unquote(type), current_user: local_user)
+
+      id =
+        case unquote(given) do
+          :instance ->
+            instance.id
+
+          :circle ->
+            {:ok, circle} =
+              Bonfire.Federate.ActivityPub.Instances.get_instance_circle(
+                instance.display_hostname
+              )
+
+            circle.id
+        end
+
+      assert {:ok, _} =
+               Bonfire.Boundaries.Blocks.unblock(id, unquote(type), current_user: local_user)
+
+      for half <- [:silence, :ghost] do
+        refute Bonfire.Federate.ActivityPub.Instances.instance_blocked?(instance, half,
+                 current_user: local_user
+               )
+      end
+    end
+  end
+
+  # its `Peer` can't be made with federation off, so the circle is silenced as before rather than the silence failing
+  test "silencing a domain with federation off still silences its circle" do
+    local_user = fake_user!()
+
+    {:ok, circle} =
+      Bonfire.Federate.ActivityPub.Instances.get_or_create_instance_circle("mocked.local")
+
+    Process.put(
+      [:bonfire_federate_activitypub, Bonfire.Federate.ActivityPub.Instances, :modularity],
+      :disabled
+    )
+
+    assert {:ok, _} = Bonfire.Boundaries.Blocks.block(circle, :silence, current_user: local_user)
+
+    assert Bonfire.Boundaries.Blocks.is_blocked?(circle, :silence, current_user: local_user)
+  end
+
+  # blocked by its domain, as the Silenced list lets you, so it has a circle and no `Peer`, unless it is contacted later
+  for later <- [:never, :contacted] do
+    test "silencing a domain can be lifted from the list, #{later} since" do
+      local_user = fake_user!()
+
+      {:ok, circle} =
+        Bonfire.Federate.ActivityPub.Instances.get_or_create_instance_circle("mocked.local")
+
+      assert {:ok, _} =
+               Bonfire.Boundaries.Blocks.block(circle, :silence, current_user: local_user)
+
+      if unquote(later) == :contacted,
+        do: {:ok, _} = Bonfire.Federate.ActivityPub.Instances.get_or_create(@remote_actor)
+
+      assert {:ok, _} =
+               Bonfire.Boundaries.Blocks.unblock(circle.id, :silence, current_user: local_user)
+
+      refute Bonfire.Federate.ActivityPub.Instances.instance_blocked?(circle, :silence,
+               current_user: local_user
+             )
+
+      refute Bonfire.Boundaries.Circles.is_encircled_by?(local_user, circle),
+             "they are not left counted as someone of that instance"
+    end
+  end
+
+  # the Silenced list passes the circle a domain resolved to, rather than the `Peer`
+  for first <- [:post, :silence] do
+    test "silencing an instance by its domain hides its posts, with the #{first} first" do
+      me = fake_user!()
+      someone_else = fake_user!()
+
+      receive_post = fn ->
+        {:ok, post} =
+          receive_remote_activity_to([me, someone_else, ActivityPub.Config.public_uri()])
+
+        post
+      end
+
+      {:ok, circle} =
+        Bonfire.Federate.ActivityPub.Instances.get_or_create_instance_circle("mocked.local")
+
+      silence = fn ->
+        assert {:ok, _} = Bonfire.Boundaries.Blocks.block(circle, :silence, current_user: me)
+      end
+
+      post =
+        if unquote(first) == :post do
+          post = receive_post.()
+          assert Bonfire.Social.FeedLoader.feed_contains?(:remote, post, me)
+          silence.()
+          post
+        else
+          silence.()
+          receive_post.()
+        end
+
+      refute Bonfire.Social.FeedLoader.feed_contains?(:remote, post, me)
+      assert Bonfire.Social.FeedLoader.feed_contains?(:remote, post, someone_else)
+
+      refute Bonfire.Boundaries.Circles.is_encircled_by?(me, circle),
+             "they are not counted as someone of that instance"
+
+      assert {:ok, _} = Bonfire.Boundaries.Blocks.unblock(circle.id, :silence, current_user: me)
+      assert Bonfire.Social.FeedLoader.feed_contains?(:remote, post, me)
+    end
+  end
+
   test "ghosting an instance reports success, and takes effect" do
     local_user = fake_user!()
     assert {:ok, instance} = Bonfire.Federate.ActivityPub.Instances.get_or_create(@remote_actor)

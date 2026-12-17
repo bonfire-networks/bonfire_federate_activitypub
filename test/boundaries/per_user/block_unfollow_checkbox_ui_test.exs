@@ -115,4 +115,16 @@ defmodule Bonfire.Federate.ActivityPub.BlockUnfollowCheckboxUITest do
     |> click_button("[data-role=unsilence]", "Unsilence")
     |> assert_has("[role=alert]", text: "unsilenced")
   end
+
+  test "an instance can be unsilenced from the Silenced list", %{conn: conn, me: me} do
+    {:ok, instance} = Bonfire.Federate.ActivityPub.Instances.get_or_create(@remote)
+    {:ok, _} = Bonfire.Boundaries.Blocks.block(instance, :silence, current_user: me)
+
+    conn
+    |> visit("/silenced")
+    |> wait_async()
+    |> click_button("[data-role=remove_instance]", "Unsilence")
+    |> assert_has("[role=alert]", text: "Unblocked!")
+    |> refute_has("[data-role=remove_instance]")
+  end
 end
