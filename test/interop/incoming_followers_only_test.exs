@@ -65,17 +65,26 @@ defmodule Bonfire.Federate.ActivityPub.IncomingFollowersOnlyTest do
            "the follower isn't in the author's followers circle"
   end
 
-  defp receive_note(%{to: to, cc: cc}) do
+  # `note_id` gives a further post of the same author; `object` is merged into the note, eg. its `interactionPolicy`
+  defp receive_note(%{to: to, cc: cc} = opts) do
+    note_id = Map.get(opts, :note_id, @note)
+
     incoming =
       Path.join(@fixtures, "mastodon-post-activity.json")
       |> File.read!()
       |> Jason.decode!()
-      |> Map.merge(%{"to" => to, "cc" => cc})
-      |> Map.update!("object", &Map.merge(&1, %{"to" => to, "cc" => cc}))
+      |> Map.merge(%{"to" => to, "cc" => cc, "id" => "#{note_id}/activity"})
+      |> Map.update!(
+        "object",
+        &Map.merge(
+          &1,
+          Map.merge(%{"to" => to, "cc" => cc, "id" => note_id}, Map.get(opts, :object, %{}))
+        )
+      )
 
     assert {:ok, _} = Transformer.handle_incoming(incoming)
 
-    assert {:ok, %{pointer_id: pointer_id}} = ActivityPub.Object.get_cached(ap_id: @note),
+    assert {:ok, %{pointer_id: pointer_id}} = ActivityPub.Object.get_cached(ap_id: note_id),
            "the post was not stored at all"
 
     assert {:ok, post} = Bonfire.Posts.read(pointer_id, skip_boundary_check: true)
@@ -120,6 +129,72 @@ defmodule Bonfire.Federate.ActivityPub.IncomingFollowersOnlyTest do
 
     refute Bonfire.Boundaries.can?(non_follower, [:see, :read], post)
     refute Bonfire.Boundaries.can?(:guest, [:see, :read], post)
+  end
+
+  # every followers-only post of an author has the same grants, so they share one ACL of the author's, created with their first such post, rather than one ACL each
+  describe "an ACL shared by the author's followers-only posts" do
+    for {label, object} <- [
+          {"no interaction policy", %{}},
+          # what Mastodon sends with a followers-only post: only its author may quote it
+          {"quoting only by its author",
+           %{"interactionPolicy" => %{"canQuote" => %{"automaticApproval" => [@author]}}}}
+        ] do
+      @object object
+
+      test "#{label}: is used for each of them, with no ACL of their own", %{author: author} do
+        follower = fake_user!()
+        non_follower = fake_user!()
+        follow_accepted(follower, author)
+
+        post = receive_note(%{to: [@author_followers], cc: [], object: @object})
+
+        # the positive first
+        assert Bonfire.Boundaries.can?(follower, [:see, :read], post)
+        refute Bonfire.Boundaries.can?(non_follower, [:see, :read], post)
+
+        assert Bonfire.Boundaries.Acls.list_object_custom_acls(post) == []
+
+        other_post =
+          receive_note(%{
+            to: [@author_followers],
+            cc: [],
+            object: @object,
+            note_id: "#{@note}0"
+          })
+
+        assert Bonfire.Boundaries.can?(follower, [:see, :read], other_post)
+        assert Bonfire.Boundaries.Acls.list_object_custom_acls(other_post) == []
+
+        assert shared_acl_ids(post) != [] and shared_acl_ids(post) == shared_acl_ids(other_post),
+               "the two posts don't share the author's ACL"
+      end
+    end
+
+    test "is not used for a post that also names a local user, which keeps its own ACL", %{
+      author: author
+    } do
+      follower = fake_user!()
+      named = fake_user!()
+      follow_accepted(follower, author)
+      named_ap_id = ActivityPub.Actor.get_cached!(pointer: named).ap_id
+
+      post = receive_note(%{to: [@author_followers], cc: [named_ap_id]})
+
+      # the positive first
+      assert Bonfire.Boundaries.can?(named, [:see, :read], post)
+      assert [_] = Bonfire.Boundaries.Acls.list_object_custom_acls(post)
+    end
+  end
+
+  # the ACLs on a post that aren't the post's own nor the instance's
+  defp shared_acl_ids(post) do
+    custom = Enum.map(Bonfire.Boundaries.Acls.list_object_custom_acls(post), &id/1)
+
+    post
+    |> Bonfire.Boundaries.Controlleds.list_on_object()
+    |> Enum.map(& &1.acl_id)
+    |> Enum.reject(&(&1 in custom or Bonfire.Boundaries.Acls.is_built_in?(&1)))
+    |> Enum.sort()
   end
 
   test "another actor's followers collection in a post's addressing gives that actor's followers here nothing",

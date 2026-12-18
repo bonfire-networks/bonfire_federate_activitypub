@@ -296,4 +296,74 @@ defmodule Bonfire.Federate.ActivityPub.GroupIncomingReplyAudienceTest do
     assert Bonfire.Boundaries.can?(:guest, [:see, :read], reply)
     assert Bonfire.Boundaries.can?(outsider, [:see, :read], reply)
   end
+
+  @group_post_author "https://bonfire-remote.local/pub/actors/ada"
+
+  # the Bonfire capture of a post (not a comment) into a group, aimed at `group_ap_id`, with `object` merged into the note and `note_id` as its id
+  defp receive_group_post(group_ap_id, note_id, object \\ %{}) do
+    author = @group_post_author
+
+    mock(fn
+      %{method: :get, url: ^author} ->
+        json(APSimulate.actor_json(author, "ada"))
+
+      %{method: :post} ->
+        %Tesla.Env{status: 202, body: ""}
+
+      %{method: :get} ->
+        %Tesla.Env{status: 404, body: ""}
+    end)
+
+    assert {:ok, _} =
+             Path.join([@fixtures, "bonfire", "create_note_to_group.json"])
+             |> File.read!()
+             |> String.replace(@group_placeholder, group_ap_id)
+             |> Jason.decode!()
+             |> Map.put("id", "#{note_id}/activity")
+             |> Map.update!("object", &Map.merge(&1, Map.put(object, "id", note_id)))
+             |> Transformer.handle_incoming()
+
+    assert {:ok, %{pointer_id: pointer_id}} = ActivityPub.Object.get_cached(ap_id: note_id)
+    assert {:ok, post} = Bonfire.Posts.read(pointer_id, skip_boundary_check: true)
+    post
+  end
+
+  # a post (not a comment) from a remote instance into our group takes the group's boundary, so it has no ACL of its own, whatever its addressing
+  test "a post from a remote instance in our public group is public, with no ACL of its own",
+       %{outsider: outsider, group_ap_id: group_ap_id} do
+    post =
+      receive_group_post(
+        group_ap_id,
+        "https://bonfire-remote.local/pub/objects/01JBONFIRENOTE000000000001"
+      )
+
+    # the positive first
+    assert Bonfire.Boundaries.can?(outsider, [:see, :read], post)
+    assert Bonfire.Boundaries.Acls.list_object_custom_acls(post) == []
+  end
+
+  # the author's `interactionPolicy` applies in a group as anywhere else (`Bonfire.Federate.ActivityPub.InteractionPolicyBoundariesTest`)
+  test "a post from a remote instance in our public group that only its author may reply to can't be replied to by others here",
+       %{outsider: outsider, group_ap_id: group_ap_id} do
+    # control: without a policy, anyone may reply in this group
+    post =
+      receive_group_post(
+        group_ap_id,
+        "https://bonfire-remote.local/pub/objects/01JBONFIRENOTE00000000000A"
+      )
+
+    assert Bonfire.Boundaries.can?(outsider, :reply, post)
+
+    post_with_policy =
+      receive_group_post(
+        group_ap_id,
+        "https://bonfire-remote.local/pub/objects/01JBONFIRENOTE00000000000B",
+        %{"interactionPolicy" => %{"canReply" => %{"automaticApproval" => [@group_post_author]}}}
+      )
+
+    assert Bonfire.Boundaries.can?(outsider, :read, post_with_policy)
+
+    refute Bonfire.Boundaries.can?(outsider, :reply, post_with_policy),
+           "the author's policy was lost in the group"
+  end
 end

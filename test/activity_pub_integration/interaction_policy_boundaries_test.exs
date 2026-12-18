@@ -195,29 +195,34 @@ defmodule Bonfire.Federate.ActivityPub.InteractionPolicyBoundariesTest do
     end
   end
 
+  # following a remote actor is a request until it sends an `Accept` (as in `follow_integration_test.exs`)
+  defp follow_author(follower) do
+    author = remote_author()
+    {:ok, follow} = Bonfire.Social.Graph.Follows.follow(follower, author)
+    {:ok, follow_activity} = Bonfire.Federate.ActivityPub.Outgoing.push_now!(follow)
+    {:ok, ap_follower} = ActivityPub.Federator.Adapter.get_actor_by_id(follower.id)
+    {:ok, ap_author} = ActivityPub.Actor.get_cached(ap_id: @actor)
+
+    {:ok, accept} =
+      ActivityPub.accept(%{
+        actor: ap_author,
+        to: [ap_follower.data],
+        object: follow_activity.data,
+        local: false
+      })
+
+    {:ok, _} = Bonfire.Federate.ActivityPub.Incoming.receive_activity(accept)
+
+    assert Bonfire.Social.Graph.Follows.following?(follower, author),
+           "control: the follow took effect"
+
+    author
+  end
+
   describe "approved for the author's followers, or who they follow" do
     test "a follower of the author may quote a public note approved for followers, and someone else may not" do
       follower = fake_user!()
-      author = remote_author()
-
-      # following a remote actor is a request until it sends an `Accept` (as in `follow_integration_test.exs`)
-      {:ok, follow} = Bonfire.Social.Graph.Follows.follow(follower, author)
-      {:ok, follow_activity} = Bonfire.Federate.ActivityPub.Outgoing.push_now!(follow)
-      {:ok, ap_follower} = ActivityPub.Federator.Adapter.get_actor_by_id(follower.id)
-      {:ok, ap_author} = ActivityPub.Actor.get_cached(ap_id: @actor)
-
-      {:ok, accept} =
-        ActivityPub.accept(%{
-          actor: ap_author,
-          to: [ap_follower.data],
-          object: follow_activity.data,
-          local: false
-        })
-
-      {:ok, _} = Bonfire.Federate.ActivityPub.Incoming.receive_activity(accept)
-
-      assert Bonfire.Social.Graph.Follows.following?(follower, author),
-             "control: the follow took effect"
+      follow_author(follower)
 
       note = receive_note(@public, %{"canQuote" => %{"automaticApproval" => [@followers]}})
       assert Boundaries.can?(follower, :quote, note), "a follower may"
@@ -234,6 +239,53 @@ defmodule Bonfire.Federate.ActivityPub.InteractionPolicyBoundariesTest do
       assert Boundaries.can?(followed, :quote, note), "someone they follow may"
       refute Boundaries.can?(fake_user!(), :quote, note), "someone else may not"
     end
+  end
+
+  # a shape many objects arrive with is granted by one instance ACL that they all share, rather than by an ACL of each object's own
+  describe "a shared ACL" do
+    test "lets local users quote a public note approved for everyone, with no ACL of the note's own" do
+      note = receive_note(@public, %{"canQuote" => %{"automaticApproval" => [@public]}})
+
+      # the positive first
+      assert Boundaries.can?(fake_user!(), :quote, note)
+
+      assert Bonfire.Boundaries.Acls.list_object_custom_acls(note) == []
+
+      assert Bonfire.Boundaries.Controlleds.has_any_acl?(note, [
+               Bonfire.Boundaries.Acls.get_id!(:locals_may_quote)
+             ])
+    end
+
+    test "of the author's, lets their followers quote a public note approved for them, with no ACL of the note's own" do
+      follower = fake_user!()
+      author = follow_author(follower)
+      policy = %{"canQuote" => %{"automaticApproval" => [@followers]}}
+
+      note = receive_note(@public, policy)
+
+      # the positive first
+      assert Boundaries.can?(follower, :quote, note)
+      refute Boundaries.can?(fake_user!(), :quote, note)
+
+      assert Bonfire.Boundaries.Acls.list_object_custom_acls(note) == []
+      assert [%{id: acl_id}] = author_acls(author, :followers_may_quote)
+      assert Bonfire.Boundaries.Controlleds.has_any_acl?(note, [acl_id])
+
+      # their next such note gets the same ACL, rather than another
+      other_note = receive_note(@public, policy)
+      assert Bonfire.Boundaries.Acls.list_object_custom_acls(other_note) == []
+      assert [%{id: ^acl_id}] = author_acls(author, :followers_may_quote)
+      assert Bonfire.Boundaries.Controlleds.has_any_acl?(other_note, [acl_id])
+    end
+  end
+
+  # the ACLs of `author`'s own made from `stereotype`
+  defp author_acls(author, stereotype) do
+    Bonfire.Boundaries.find_caretaker_stereotypes(
+      author,
+      [Bonfire.Boundaries.Acls.get_id!(stereotype)],
+      Bonfire.Data.AccessControl.Acl
+    )
   end
 
   # a card's buttons are decided from the boundary its feed loaded (`Boundaries.boundaries_on_objects/2`), not by asking of the object, so the two must agree on what arrives with a policy as on what doesn't
