@@ -143,8 +143,8 @@ defmodule Bonfire.Federate.ActivityPub.AdapterUtils do
   end
 
   defp group_of_thread(in_reply_to) when is_binary(in_reply_to) do
-    # `pointer_id_from_ap_object/1` also finds a parent whose AP row was pruned
-    with pointer_id when is_binary(pointer_id) <- pointer_id_from_ap_object(in_reply_to),
+    # a parent of ours is found by its AP row (it has no `Peered` URI), a remote parent whose AP row was pruned through its `Peered` URI
+    with pointer_id when is_binary(pointer_id) <- get_pointer_id_by_ap_id(in_reply_to),
          {:ok, _object, %{} = group} <-
            maybe_apply(Bonfire.Classify.Categories, :group_of_object, [pointer_id],
              fallback_return: nil

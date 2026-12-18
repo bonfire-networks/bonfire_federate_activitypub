@@ -1229,7 +1229,10 @@ defmodule Bonfire.Federate.ActivityPub.Incoming do
   def link_ap_object(_object, nil, _opts), do: nil
 
   def link_ap_object(object, pointer_id, opts) do
-    ap_id = opts[:ap_id] || e(object, :data, "id", nil) || e(object, "id", nil)
+    # an activity with no object of its own (an `Arrive`) is identified by the activity's own AP id
+    ap_id =
+      opts[:ap_id] || e(object, :data, "id", nil) || e(object, "id", nil) ||
+        e(opts[:activity], :data, "id", nil)
 
     # keyed on the ROW rather than the AP id: an `Update` for the same object arrives as a different `ap_object` row and still has to be linked, so keying on the id would skip it
     marker = {:ap_linked, id(object) || ap_id}

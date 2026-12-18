@@ -127,6 +127,8 @@ defmodule Bonfire.Federate.ActivityPub.RemoteProfileSecureModeTest do
     @thanks_post "https://fedizen.net/pub/objects/01M9P37T1KRDVVDTDPC8R13H6Q"
     @reply_post "https://fedizen.net/pub/objects/01M9MCQS5S8TENV7YVXWYYRP2C"
 
+    # reads captured fixtures that aren't committed
+    @tag Bonfire.Common.RuntimeConfig.skip_in_ci()
     test "strypey on fedizen.net opens neodb's profile, whose posts reply to theirs" do
       # every activity on the page on one profile page (prod pages hold 20, the test env caps at 20)
       Process.put([:bonfire, :default_pagination_limit], 100)
