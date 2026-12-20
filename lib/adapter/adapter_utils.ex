@@ -275,6 +275,9 @@ defmodule Bonfire.Federate.ActivityPub.AdapterUtils do
     do: is_local?(thing, preload_if_needed: preload_if_needed)
 
   def is_local?(thing, opts) do
+    # every bot of ours, the current one and earlier ones, as a map so the clauses below can match an id against it in a guard
+    bots = Map.new([service_character_id() | service_character_ids()], &{&1, true})
+
     if is_binary(thing) do
       if opts[:preload_if_needed] != false do
         Bonfire.Common.Needles.one(thing, skip_boundary_check: true)
@@ -295,7 +298,7 @@ defmodule Bonfire.Federate.ActivityPub.AdapterUtils do
       {:ok, thing} ->
         is_local?(thing, opts)
 
-      %{id: @service_character_id} ->
+      %{id: id} when is_map_key(bots, id) ->
         if opts[:exclude_service_character], do: true, else: false
 
       %{is_local: true} ->
@@ -315,10 +318,10 @@ defmodule Bonfire.Federate.ActivityPub.AdapterUtils do
       %{peered: %Peered{}} ->
         false
 
-      %{creator_id: @service_character_id} ->
+      %{creator_id: id} when is_map_key(bots, id) ->
         if opts[:exclude_service_character], do: true, else: false
 
-      %{creator: %{id: @service_character_id}} ->
+      %{creator: %{id: id}} when is_map_key(bots, id) ->
         if opts[:exclude_service_character], do: true, else: false
 
       %{creator: %{peered: %Peered{}}} ->
@@ -327,10 +330,10 @@ defmodule Bonfire.Federate.ActivityPub.AdapterUtils do
       %{created: %{peered: %Peered{}}} ->
         false
 
-      %{created: %{creator_id: @service_character_id}} ->
+      %{created: %{creator_id: id}} when is_map_key(bots, id) ->
         if opts[:exclude_service_character], do: true, else: false
 
-      %{created: %{creator: %{id: @service_character_id}}} ->
+      %{created: %{creator: %{id: id}}} when is_map_key(bots, id) ->
         if opts[:exclude_service_character], do: true, else: false
 
       %{created: %{creator: %{peered: %Peered{}}}} ->
