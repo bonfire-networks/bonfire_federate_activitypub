@@ -522,6 +522,69 @@ defmodule Bonfire.Federate.ActivityPub.OutOfOrderThreadTest do
     end
   end
 
+  # A Lemmy community relays the upvote of a comment we don't hold, whose parent post is only a placeholder here. Fetching the comment to count the vote must not be refused for want of a boundary on the placeholder
+  describe "an upvote relayed by a community, of a comment we don't hold" do
+    @community "https://community.local/c/tech"
+    @voter "https://voter.local/u/vera"
+
+    setup %{served: served} do
+      for {id, name, overrides} <- [
+            {@community, "tech", %{"type" => "Group"}},
+            {@voter, "vera", %{}}
+          ] do
+        Agent.update(served, &Map.put(&1, id, Simulate.actor_json(id, name, overrides)))
+      end
+
+      :ok
+    end
+
+    defp relayed_like(comment) do
+      n = System.unique_integer([:positive])
+
+      %{
+        "@context" => "https://www.w3.org/ns/activitystreams",
+        "id" => "#{@community}/activities/announce/like/#{n}",
+        "type" => "Announce",
+        "actor" => @community,
+        "to" => [@public],
+        "cc" => ["#{@community}/followers"],
+        "object" => %{
+          "id" => "#{@voter}/activities/like/#{n}",
+          "type" => "Like",
+          "actor" => @voter,
+          "object" => comment["id"],
+          "audience" => @community,
+          "to" => [@public]
+        }
+      }
+    end
+
+    test "is counted, the comment is fetched under the placeholder of its parent post", %{
+      served: served
+    } do
+      parent = note("page", nil, @author)
+      # another reply is what put the placeholder there
+      sibling = note("sibling", parent)
+      receive_in(ActivityPub.Federator.Workers.ReceiverWorker, create(sibling))
+      assert placeholder_id(parent), "control: a placeholder stands for the parent post"
+
+      comment = note("comment", parent, @other_replier)
+      Agent.update(served, &Map.put(&1, comment["id"], comment))
+
+      refute held?(comment)
+
+      assert {:ok, _} =
+               receive_in(ActivityPub.Federator.Workers.ReceiverWorker, relayed_like(comment))
+
+      assert held?(comment), "the comment was fetched"
+      assert_waiting(comment, parent)
+
+      assert Bonfire.Social.Likes.count(
+               Bonfire.Common.Needles.get!(local_id(comment), skip_boundary_check: true)
+             ) == 1
+    end
+  end
+
   # A post we couldn't fetch stands in the thread as a placeholder: a plain pointer, soft-deleted so nothing lists it, found by its URL (`Peered`). The replies under it point at its id, and when it arrives it is created under that id, so they never move
   describe "a placeholder" do
     test "stands in for a parent we couldn't fetch, with the reply under it" do

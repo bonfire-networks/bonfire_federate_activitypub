@@ -450,6 +450,8 @@ defmodule Bonfire.Federate.ActivityPub.Incoming do
                ),
              else: {:no_federation_module_match, "missing collection target type"}
            ),
+         # an `Add`/`Remove` is about a collection, never a new object: when no module took it by its target, falling on to the module of the object's type would make it a copy of the object it names (eg. a post that already exists)
+         :ok <- refuse_unrouted_collection_change(activity_type, activity),
          # just activity type
          {:no_federation_module_match, _} <-
            if(activity_type,
@@ -578,6 +580,17 @@ defmodule Bonfire.Federate.ActivityPub.Incoming do
 
   defp collection_target_type(_), do: nil
 
+  # a 4xx `Bonfire.Fail` so that the adapter cancels the job: what no cached actor advertises as a collection is not one we handle, and a retry finds the same actors. No fetch of the collection's owner is attempted (see `collection_target_type/1`: an addressing field must not make us fetch arbitrary URLs); an owner that is a real server's actor is cached by the time its activity arrives
+  defp refuse_unrouted_collection_change(type, %{data: data}) when type in ["Add", "Remove"] do
+    {:error,
+     Bonfire.Fail.fail(
+       :unknown_resource,
+       "unhandled #{type}: no known actor advertises its target collection #{inspect(e(data, "target", nil))}"
+     )}
+  end
+
+  defp refuse_unrouted_collection_change(_type, _activity), do: :ok
+
   # `{type of the undone activity, type of its object}` for an `Undo`, from what we already hold (`get_cached`, never a fetch, as for `collection_target_type/1`): an object that is an actor (a group) is found as one
   defp undone_object_key("Undo", %{data: %{"type" => undone_type, "object" => undone_object}})
        when is_binary(undone_type) do
@@ -642,6 +655,13 @@ defmodule Bonfire.Federate.ActivityPub.Incoming do
     Enum.any?(List.wrap(object_type), &(&1 in claimed))
   end
 
+  defp unhandled_types(activity, object) do
+    [e(activity, :data, "type", nil), e(object, :data, "type", nil)]
+    |> List.flatten()
+    |> Enum.reject(&is_nil/1)
+    |> Enum.join(" / ")
+  end
+
   defp receive_activity_fallback(activity, object, subject \\ nil) do
     module = fallback_federation_module()
 
@@ -655,12 +675,13 @@ defmodule Bonfire.Federate.ActivityPub.Incoming do
         object
       )
     else
-      error = "ActivityPub - ignored incoming activity - unhandled activity or object type"
+      # names the types so that the reason shown for the cancelled job says what was not handled; a 4xx code, so that the adapter cancels it rather than retrying what no retry will handle
+      error = "unhandled activity or object type: #{unhandled_types(activity, object)}"
 
-      no_federation_module_match("#{error}")
+      no_federation_module_match("ActivityPub - ignored incoming activity - #{error}")
       info("AP activity: #{inspect(activity, pretty: true)}")
       info("AP object: #{inspect(object, pretty: true)}")
-      {:error, error}
+      {:error, Bonfire.Fail.fail(:unknown_resource, error)}
     end
   end
 

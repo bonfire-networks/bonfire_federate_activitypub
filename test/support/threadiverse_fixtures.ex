@@ -68,6 +68,8 @@ defmodule Bonfire.Federate.ActivityPub.Test.ThreadiverseFixtures do
     case ActivityPub.Federator.Transformer.handle_incoming(announce) do
       {:ok, activity} -> Bonfire.Federate.ActivityPub.Incoming.receive_activity(activity)
       {:error, _} -> :ok
+      # a refusal that a retry would not change, which the adapter ends as cancelled
+      {:cancel, _reason} -> :ok
     end
   end
 

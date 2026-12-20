@@ -54,10 +54,19 @@ defmodule Bonfire.Federate.ActivityPub.Adapter do
     # end
   end
 
-  # a refusal that a retry won't change (a 4xx `Bonfire.Fail`, eg. a reply the boundaries don't allow) ends the job, cancelled with the reason, instead of being retried and reported
-  defp refusal_to_cancel({:error, %{__struct__: Bonfire.Fail, status: status, message: message}})
+  # a refusal that a retry won't change (a 4xx `Bonfire.Fail`, eg. a reply the boundaries don't allow) ends the job, cancelled with the failure's code and its message as the detail (Federation Status writes the code out in the viewer's language), instead of being retried and reported
+  defp refusal_to_cancel(
+         {:error, %{__struct__: Bonfire.Fail, code: code, status: status, message: message}}
+       )
        when status in 400..499,
-       do: {:cancel, message}
+       do: {:cancel, {code, message}}
+
+  # a module chain that ended with no match is as unmatched on a retry: it carries its reason, or none (`:ignore`)
+  defp refusal_to_cancel({:no_federation_module_match, {reason, _attrs}}) when is_binary(reason),
+    do: {:cancel, {:no_federation_module_match, reason}}
+
+  defp refusal_to_cancel({:no_federation_module_match, _}),
+    do: {:cancel, :no_federation_module_match}
 
   defp refusal_to_cancel(result), do: result
 

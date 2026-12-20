@@ -16,8 +16,8 @@ defmodule Bonfire.Federate.ActivityPub.DataMigrations.HalfFilledPlaceholders do
   def base_query do
     from(p in Needle.Pointer,
       as: :pointer,
+      # from the schema, not `Needle.Tables.id!/1`, whose cache isn't loaded yet when migrations run at startup
       where:
-        # from the schema, not `Needle.Tables.id!/1`, whose cache isn't loaded yet when migrations run at startup
         p.table_id == ^Bonfire.Data.Social.APActivity.__pointers__(:table_id) and
           is_nil(p.deleted_at) and
           exists(
