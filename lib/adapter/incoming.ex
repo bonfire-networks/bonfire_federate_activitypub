@@ -771,25 +771,27 @@ defmodule Bonfire.Federate.ActivityPub.Incoming do
     if placeholder_id, do: prepare_placeholder_fill(placeholder_id)
 
     with {:ok, %{id: pointable_object_id, __struct__: type} = pointable_object} <-
-           Utils.maybe_apply(
-             module,
-             :ap_receive_activity,
-             ap_receive_args(
+           restoring_placeholder_on_raise(placeholder_id, fn ->
+             Utils.maybe_apply(
                module,
-               [
-                 character,
-                 if(not is_map(object),
-                   do: Map.merge(activity, %{pointer_id: pointer_id}),
-                   else: activity
-                 ),
-                 if(is_map(object), do: Map.merge(object, %{pointer_id: pointer_id}))
-               ],
-               activity,
-               object
-             ),
-             no_argument_rescue: true,
-             fallback_fun: &no_federation_module_match/2
-           )
+               :ap_receive_activity,
+               ap_receive_args(
+                 module,
+                 [
+                   character,
+                   if(not is_map(object),
+                     do: Map.merge(activity, %{pointer_id: pointer_id}),
+                     else: activity
+                   ),
+                   if(is_map(object), do: Map.merge(object, %{pointer_id: pointer_id}))
+                 ],
+                 activity,
+                 object
+               ),
+               no_argument_rescue: true,
+               fallback_fun: &no_federation_module_match/2
+             )
+           end)
            |> debug("attempted creation of object") do
       debug(
         "AP - created object with local ID #{pointable_object_id} of type #{inspect(type)} for #{ap_id}"
@@ -826,6 +828,12 @@ defmodule Bonfire.Federate.ActivityPub.Incoming do
         debug(ap_id, "AP - object skipped (no Bonfire record needed)")
         if placeholder_id, do: restore_placeholder(placeholder_id)
         {:ok, :skipped}
+
+      # a refusal keeps its code, for `Bonfire.Federate.ActivityPub.Adapter.handle_activity/1` to end the job with
+      {:error, %{__struct__: Bonfire.Fail}} = refused ->
+        debug(refused, "Could not create object")
+        if placeholder_id, do: restore_placeholder(placeholder_id)
+        refused
 
       e ->
         debug(e, "Could not create object")
@@ -1197,8 +1205,19 @@ defmodule Bonfire.Federate.ActivityPub.Incoming do
     |> repo().update_all(set: [deleted_at: nil])
   end
 
-  # its creation failed, so it is a placeholder again (soft-deleted, which only hard-deletes a row of its `APActivity` type, of which it has none), standing where it can without knowing its thread
-  defp restore_placeholder(id) do
+  # a creation that raises fails as one that returns an error does, so the placeholder readied for it (by `prepare_placeholder_fill/1`) is restored before the raise goes on: left undeleted, with no row and no place in its thread, it refuses every reply and like of the post it stands for. Only the creation itself: once the placeholder is filled the pointer is the object's, and restoring it would hide the object.
+  defp restoring_placeholder_on_raise(nil, fun), do: fun.()
+
+  defp restoring_placeholder_on_raise(placeholder_id, fun) do
+    fun.()
+  rescue
+    e ->
+      restore_placeholder(placeholder_id)
+      reraise e, __STACKTRACE__
+  end
+
+  @doc "Makes the placeholder `id` a placeholder again after the creation of its object failed: soft-deleted (which only hard-deletes a row of its `APActivity` type, of which it has none), and standing where it can in its thread without knowing it (as its own opener). Its object fills it when it next arrives. Doesn't check that `id` is a placeholder: on an object's pointer it hides the object."
+  def restore_placeholder(id) do
     import Ecto.Query
 
     from(p in Needle.Pointer, where: p.id == ^id)

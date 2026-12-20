@@ -712,6 +712,69 @@ defmodule Bonfire.Federate.ActivityPub.ThreadiverseModerationTest do
       assert Bonfire.Social.Likes.liked?(voter_user, post), "the relayed vote counts here"
     end
 
+    # A downvote relayed by the community (`Announce{Dislike}`): we have no concept for it, so it is left aside, not handled as a boost of the vote (which published it into the same feed twice and failed on `bonfire_data_social_feed_publish_pkey`, each time the community relayed one)
+    test "a downvote relayed by the community is ignored, not an error", %{
+      text_post: voted,
+      announced_by: community,
+      community_moderator: voter
+    } do
+      {:ok, %{pointer_id: pointer_id}} = ActivityPub.Object.get_cached(ap_id: voted)
+      post = Bonfire.Common.Needles.get!(pointer_id, skip_boundary_check: true)
+
+      dislike = %{
+        "type" => "Dislike",
+        "id" => "#{voter}/activities/dislike/relayed",
+        "actor" => voter,
+        "object" => voted,
+        "audience" => community
+      }
+
+      relayed = %{
+        "type" => "Announce",
+        "id" => "#{community}/activities/announce/dislike/relayed",
+        "actor" => community,
+        "to" => ["https://www.w3.org/ns/activitystreams#Public"],
+        "cc" => ["#{community}/followers"],
+        "object" => dislike
+      }
+
+      result = ActivityPub.Federator.Transformer.handle_incoming(relayed)
+
+      refute match?({:error, _}, result),
+             "a relayed downvote should be left aside, got: #{inspect(result)}"
+
+      {:ok, voter_user} =
+        Bonfire.Federate.ActivityPub.AdapterUtils.get_by_url_ap_id_or_username(voter)
+
+      refute Bonfire.Social.Likes.liked?(voter_user, post), "a downvote doesn't count as a like"
+    end
+
+    # on cafe, most relayed downvotes are of comments we never received, which failed with "Could not find recipient."
+    test "a downvote relayed by the community, of a comment we don't hold, is ignored, not an error",
+         %{announced_by: community, community_moderator: voter} do
+      dislike = %{
+        "type" => "Dislike",
+        "id" => "#{voter}/activities/dislike/relayed-unheld",
+        "actor" => voter,
+        "object" => "#{community}/comment/never-received",
+        "audience" => community
+      }
+
+      relayed = %{
+        "type" => "Announce",
+        "id" => "#{community}/activities/announce/dislike/relayed-unheld",
+        "actor" => community,
+        "to" => ["https://www.w3.org/ns/activitystreams#Public"],
+        "cc" => ["#{community}/followers"],
+        "object" => dislike
+      }
+
+      result = ActivityPub.Federator.Transformer.handle_incoming(relayed)
+
+      refute match?({:error, _}, result),
+             "a relayed downvote should be left aside, got: #{inspect(result)}"
+    end
+
     # A relayed copy of an activity we already hold goes to the adapter again (the community's relay can be what confirms it, as for our own moderator's below), so applying it must be idempotent: a moderator's `Lock` that reached us directly and then in the community's `Announce` is one lock, with one record
     test "a Lock we already applied, relayed again by the community, leaves one record", %{
       text_post: locked,

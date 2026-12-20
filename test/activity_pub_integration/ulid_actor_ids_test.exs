@@ -67,7 +67,7 @@ defmodule Bonfire.Federate.ActivityPub.UlidActorIdsTest do
 
     test "the service/instance actor keeps its username URL even under the cutoff" do
       # the service actor is a User with a hand-crafted id that sorts AFTER real ULIDs, so a naive
-      # `id > cutoff` would wrongly treat it as new — it must be exempted (reserved_username_actor_ids).
+      # `id > cutoff` would wrongly treat it as new — it must be exempted (`AdapterUtils.service_character_ids/0`).
       set_cutoff(@all_new)
       user = fake_user!()
       svc = %{user | id: AdapterUtils.service_character_id()}

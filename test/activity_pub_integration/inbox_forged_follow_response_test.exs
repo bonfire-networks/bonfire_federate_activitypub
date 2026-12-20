@@ -190,6 +190,65 @@ defmodule Bonfire.Federate.ActivityPub.InboxForgedFollowResponseTest do
     end
   end
 
+  # The Follow a Reject names can be gone from our side while the follow stands (on bonfire.cafe its row was `{:error, :not_found}`, while our user still followed the rejecter). A Reject after an accepted follow means they removed us as a follower, and it carries the Follow written out, so that copy is used, when it is ours and names the actor who rejects it.
+  describe "a Reject of an accepted follow whose Follow we no longer hold" do
+    # the follow stands, and its Follow is gone, as on cafe; the Reject carries it written out, with its id
+    defp lost_follow(actor_id) do
+      %{follow_activity: follow_activity} = ctx = established_follow(actor_id)
+      assert {:ok, _} = ActivityPub.Object.hard_delete(follow_activity)
+
+      assert {:error, :not_found} =
+               ActivityPub.Object.get_cached(ap_id: follow_activity.data["id"]),
+             "control: the Follow is gone"
+
+      ctx
+    end
+
+    defp reject_of(ctx, rejecter, written_out) do
+      response("Reject", rejecter, ctx.follower_id, @remote_actor, @remote_instance <> "/rejects")
+      |> Map.update!(
+        "object",
+        &Map.merge(&1, Map.put(written_out, "id", ctx.follow_activity.data["id"]))
+      )
+    end
+
+    test "from the followed actor ends the follow, from the copy it carries" do
+      %{follower: follower, followed: followed} = ctx = lost_follow(@remote_actor)
+
+      assert {:ok, _} =
+               ActivityPub.Federator.Transformer.handle_incoming(
+                 reject_of(ctx, @remote_actor, %{}),
+                 from_inbox: true
+               )
+
+      refute Follows.following?(follower, followed)
+    end
+
+    test "from an actor the copy doesn't name is cancelled, and the follow stands" do
+      %{follower: follower, followed: followed} = ctx = lost_follow(@remote_actor)
+
+      assert {:cancel, _} =
+               ActivityPub.Federator.Transformer.handle_incoming(
+                 reject_of(ctx, @third_party, %{}),
+                 from_inbox: true
+               )
+
+      assert Follows.following?(follower, followed)
+    end
+
+    test "carrying a copy that isn't ours (its actor is not one of our users) is cancelled, and the follow stands" do
+      %{follower: follower, followed: followed} = ctx = lost_follow(@remote_actor)
+
+      assert {:cancel, _} =
+               ActivityPub.Federator.Transformer.handle_incoming(
+                 reject_of(ctx, @remote_actor, %{"actor" => @third_party}),
+                 from_inbox: true
+               )
+
+      assert Follows.following?(follower, followed)
+    end
+  end
+
   describe "an Accept of a follow" do
     test "control: the locked actor's own signed Accept completes the request" do
       %{follower: follower, followed: followed, follower_id: follower_id} =

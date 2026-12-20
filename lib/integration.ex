@@ -12,8 +12,8 @@ defmodule Bonfire.Federate.ActivityPub do
   # TODO: make these configurable/extensible
   def do_not_federate_user_ids,
     do: [
-      Utils.maybe_apply(Bonfire.Social, :automod_id, [], fallback_return: nil),
-      Bonfire.Federate.ActivityPub.AdapterUtils.service_character_id()
+      Utils.maybe_apply(Bonfire.Social, :automod_id, [], fallback_return: nil)
+      | Bonfire.Federate.ActivityPub.AdapterUtils.service_character_ids()
     ]
 
   def repo, do: Config.repo()

@@ -6,6 +6,7 @@ defmodule Bonfire.Federate.ActivityPub.OutOfOrderThreadTest do
   """
   use Bonfire.Federate.ActivityPub.DataCase, async: false
   use Oban.Testing, repo: Bonfire.Common.Repo
+  use Repatch.ExUnit
 
   import Tesla.Mock
   import Ecto.Query
@@ -192,6 +193,76 @@ defmodule Bonfire.Federate.ActivityPub.OutOfOrderThreadTest do
 
     assert_threaded(a, opener, [opener])
     assert_counts(opener, 1, 0)
+  end
+
+  # On bonfire.cafe a relayed Lemmy post raised while it was being created under its placeholder (in a preload), after the placeholder had been readied to be filled: left undeleted, with no row and no place in its thread, it then refused every like and reply that came for that post
+  test "an opener whose creation raises leaves its placeholder standing, as before it arrived" do
+    opener = note("opener", nil, @author)
+    a = deliver(note("a", opener))
+    assert placeholder_id = placeholder_id(opener)
+
+    Repatch.patch(Bonfire.Posts, :ap_receive_activity, fn _, _, _ -> raise "creation failed" end)
+
+    Repatch.patch(Bonfire.Posts, :ap_receive_activity, fn _, _, _, _ ->
+      raise "creation failed"
+    end)
+
+    assert_raise RuntimeError, "creation failed", fn -> deliver(opener) end
+
+    assert %{deleted_at: %DateTime{}} =
+             from(p in Needle.Pointer, where: p.id == ^placeholder_id) |> repo().one(),
+           "still a placeholder: soft-deleted"
+
+    assert repo().get(Replied, placeholder_id), "still standing in its thread"
+    assert_waiting(a, opener)
+  end
+
+  describe "the repair of placeholders left half-filled by a creation that raised" do
+    alias Bonfire.Federate.ActivityPub.DataMigrations.HalfFilledPlaceholders
+
+    defp pointer(id), do: from(p in Needle.Pointer, where: p.id == ^id) |> repo().one()
+
+    defp selected,
+      do: HalfFilledPlaceholders.base_query() |> repo().all() |> Enum.map(& &1.id)
+
+    # as on cafe: readied to be filled (undeleted, out of its thread), then nothing was created
+    defp half_filled!(opener) do
+      id = placeholder_id(opener)
+      from(p in Needle.Pointer, where: p.id == ^id) |> repo().update_all(set: [deleted_at: nil])
+      Bonfire.Social.Threads.unplace_placeholder(id)
+      id
+    end
+
+    test "makes it a placeholder again, which its post then fills" do
+      opener = note("opener", nil, @author)
+      a = deliver(note("a", opener))
+      id = half_filled!(opener)
+
+      assert id in selected()
+
+      HalfFilledPlaceholders.migrate(Enum.map([id], &%{id: &1}))
+
+      assert %{deleted_at: %DateTime{}} = pointer(id), "soft-deleted, as a placeholder is"
+      assert repo().get(Replied, id), "standing in its thread"
+      refute id in selected(), "a re-run leaves it alone"
+
+      deliver(opener)
+      assert_threaded(a, opener, [opener])
+    end
+
+    test "leaves alone a placeholder that is whole, and a post that filled one" do
+      waiting = note("waiting", nil, @author)
+      deliver(note("a", waiting))
+      filled = note("filled", nil, @author)
+      deliver(note("b", filled))
+      deliver(filled)
+
+      assert placeholder_id(waiting), "control: a placeholder stands"
+      assert local_id(filled), "control: the post filled its placeholder"
+
+      refute placeholder_id(waiting) in selected()
+      refute local_id(filled) in selected()
+    end
   end
 
   # A reply refused when it arrives after its parent (`Threads.find_reply_to/2`), but here it arrives first and waits under a placeholder, which takes no boundary check: who may reply to a remote post is its author's server's call. So it stays in the thread once the parent arrives

@@ -46,11 +46,20 @@ defmodule Bonfire.Federate.ActivityPub.Adapter do
 
     # case
     Incoming.receive_activity(activity)
+    |> refusal_to_cancel()
+
     # |> debug("receive done") do
     #   nil -> activity
     #   received -> received
     # end
   end
+
+  # a refusal that a retry won't change (a 4xx `Bonfire.Fail`, eg. a reply the boundaries don't allow) ends the job, cancelled with the reason, instead of being retried and reported
+  defp refusal_to_cancel({:error, %{__struct__: Bonfire.Fail, status: status, message: message}})
+       when status in 400..499,
+       do: {:cancel, message}
+
+  defp refusal_to_cancel(result), do: result
 
   # Generic collection read: route by collection type to the owning extension's FederationModule
   # (e.g. Pins owns "featured"), which supplies the member ap_ids / count. Returns `nil` for any
@@ -420,7 +429,7 @@ defmodule Bonfire.Federate.ActivityPub.Adapter do
   end
 
   def get_actor_by_id(%{id: id} = character) when is_struct(character) do
-    with true <- AdapterUtils.is_local?(character) or id == AdapterUtils.service_character_id(),
+    with true <- AdapterUtils.is_local?(character) or id in AdapterUtils.service_character_ids(),
          %ActivityPub.Actor{} = actor <- AdapterUtils.character_to_actor(character) do
       {:ok, actor}
     end
@@ -538,13 +547,16 @@ defmodule Bonfire.Federate.ActivityPub.Adapter do
           character
           |> repo().maybe_preload(:actor)
 
-        keys =
-          e(params, :keys, nil) ||
-            e(character, :actor, :keys, nil)
-
+        # the signing key is written only when one is given, so an update without `:keys` (eg. a local `Update` of the actor) keeps the stored key: an actor has one key for its whole life, as servers that keep the first key they fetch for an actor (eg. GoToSocial) accept no other
         params =
-          prepare_local_actor_params(character, params)
-          |> deep_merge(%{actor: %{id: character.id, signing_key: keys}})
+          case e(params, :keys, nil) do
+            nil ->
+              prepare_local_actor_params(character, params)
+
+            keys ->
+              prepare_local_actor_params(character, params)
+              |> deep_merge(%{actor: %{id: character.id, signing_key: keys}})
+          end
 
         maybe_apply(
           character_module,
@@ -561,15 +573,18 @@ defmodule Bonfire.Federate.ActivityPub.Adapter do
           user_etc
           |> repo().maybe_preload(character: [:actor])
 
-        keys =
-          e(params, :keys, nil) || e(user_etc, :character, :actor, :keys, nil) ||
-            e(user_etc, :actor, :keys, nil)
-
+        # as above: the signing key is written only when one is given
         params =
-          prepare_local_actor_params(user_etc, params)
-          |> deep_merge(%{
-            character: %{id: user_etc.id, actor: %{id: user_etc.id, signing_key: keys}}
-          })
+          case e(params, :keys, nil) do
+            nil ->
+              prepare_local_actor_params(user_etc, params)
+
+            keys ->
+              prepare_local_actor_params(user_etc, params)
+              |> deep_merge(%{
+                character: %{id: user_etc.id, actor: %{id: user_etc.id, signing_key: keys}}
+              })
+          end
 
         # FIXME use federation_module?
         maybe_apply(

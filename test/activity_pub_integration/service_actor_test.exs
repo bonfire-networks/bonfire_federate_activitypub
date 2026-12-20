@@ -1,6 +1,6 @@
 defmodule Bonfire.Federate.ActivityPub.ServiceActorTest do
   @moduledoc """
-  The instance's own service actor ("Federation Bot"), which is what incoming handling falls back to when a document names no author.
+  The instance's own service actor ("Instance Bot"), which is what incoming handling falls back to when a document names no author.
 
   Every Bonfire instance uses the SAME hardcoded id for its service character (`AdapterUtils.service_character_id/0`), so another instance's service actor can federate in and occupy that pointer here, and `Actor.get(pointer: …)` looks in `ap_object` (remote objects) before asking the adapter. Whatever else happens, this must never hand back a remote actor: doing so attributes locally-created activities to a bot on someone else's server.
 
@@ -40,9 +40,9 @@ defmodule Bonfire.Federate.ActivityPub.ServiceActorTest do
     # the host alone: the bot is made at install, when the port is not known
     domain = Bonfire.Common.URIs.base_uri().host
 
-    assert data["name"] == "#{domain} federation bot"
+    assert data["name"] == "#{domain} bot"
     # the handle does not change
-    assert data["preferredUsername"] =~ "Federation"
+    assert data["preferredUsername"] == "Instance_Bot"
     assert data["summary"] =~ "moderators"
     assert data["summary"] =~ domain
   end
