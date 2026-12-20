@@ -250,6 +250,18 @@ defmodule Bonfire.Federate.ActivityPub.OutOfOrderThreadTest do
       assert_threaded(a, opener, [opener])
     end
 
+    # migrations run at startup before Needle's table cache is loaded (on bonfire.cafe the migration failed with "no persistent term stored")
+    test "selects without Needle's table cache" do
+      tables = :persistent_term.get(Needle.Tables)
+      :persistent_term.erase(Needle.Tables)
+
+      try do
+        assert is_list(selected())
+      after
+        :persistent_term.put(Needle.Tables, tables)
+      end
+    end
+
     test "leaves alone a placeholder that is whole, and a post that filled one" do
       waiting = note("waiting", nil, @author)
       deliver(note("a", waiting))

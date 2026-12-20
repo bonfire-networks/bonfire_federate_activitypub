@@ -17,7 +17,8 @@ defmodule Bonfire.Federate.ActivityPub.DataMigrations.HalfFilledPlaceholders do
     from(p in Needle.Pointer,
       as: :pointer,
       where:
-        p.table_id == ^Needle.Tables.id!(Bonfire.Data.Social.APActivity) and
+        # from the schema, not `Needle.Tables.id!/1`, whose cache isn't loaded yet when migrations run at startup
+        p.table_id == ^Bonfire.Data.Social.APActivity.__pointers__(:table_id) and
           is_nil(p.deleted_at) and
           exists(
             from(pe in Bonfire.Data.ActivityPub.Peered, where: pe.id == parent_as(:pointer).id)
