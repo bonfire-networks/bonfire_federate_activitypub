@@ -465,6 +465,8 @@ defmodule Bonfire.Federate.ActivityPub.Incoming do
                ),
              else: {:no_federation_module_match, "missing activity type"}
            ),
+         # an activity that names an object we hold is no creation of it, so it is not handed to the object type's module to publish again
+         :ok <- refuse_held_object_as_new(activity_type, activity, object),
          # just object type
          {:no_federation_module_match, _} <-
            if(object_type,
@@ -590,6 +592,22 @@ defmodule Bonfire.Federate.ActivityPub.Incoming do
   end
 
   defp refuse_unrouted_collection_change(_type, _activity), do: :ok
+
+  # a 4xx `Bonfire.Fail` so that the adapter cancels the job. Only an activity whose type no module took, and that is neither a `Create` nor an `Update` (which have their own paths for an object we hold): the object type's module would create the object again under its existing id. An `Add` or `Remove` that no known collection takes is refused earlier, by `refuse_unrouted_collection_change/2`, with a reason naming its target. The object's `pointer_id` is the one it came with, so this costs no query.
+  defp refuse_held_object_as_new(type, activity, object)
+       when is_binary(type) and type not in ["Create", "Update"] do
+    if is_binary(e(object, :pointer_id, nil)) do
+      {:error,
+       Bonfire.Fail.fail(
+         :unknown_resource,
+         "unhandled #{type}: it names #{inspect(e(object, :data, "id", nil) || e(activity, :data, "object", nil))}, which we already hold"
+       )}
+    else
+      :ok
+    end
+  end
+
+  defp refuse_held_object_as_new(_type, _activity, _object), do: :ok
 
   # `{type of the undone activity, type of its object}` for an `Undo`, from what we already hold (`get_cached`, never a fetch, as for `collection_target_type/1`): an object that is an actor (a group) is found as one
   defp undone_object_key("Undo", %{data: %{"type" => undone_type, "object" => undone_object}})
