@@ -98,7 +98,7 @@ defmodule Bonfire.Federate.ActivityPub.LocalityChecksTest do
       # its own host is down: the spoofed document cannot be confirmed from where its id says it lives
       mock_recording_fetches(%{@evil_url => spoofed})
 
-      assert {:error, "Containment error"} =
+      assert {:error, :wrong_id_host} =
                ActivityPub.Federator.Fetcher.fetch_remote_object_from_id(@evil_url)
 
       assert_received {:fetched, @evil_url}

@@ -185,6 +185,8 @@ defmodule Bonfire.Federate.ActivityPub.HubzillaInteropTest do
     case ActivityPub.Federator.Transformer.handle_incoming(add) do
       {:ok, activity} -> {:ok, activity}
       {:error, _} -> :ok
+      # an `Add` to a collection that no known actor advertises is refused and its job cancelled
+      {:cancel, _} -> :ok
     end
   end
 

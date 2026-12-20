@@ -184,19 +184,8 @@ defmodule Bonfire.Federate.ActivityPub.RelayActorCorruptionTest do
           false
         )
 
-      Repatch.patch(ActivityPub.Object, :update_existing, fn _id, attrs ->
-        # Simulate old buggy fallback: always writes to the Add activity row but with
-        # the user's ULID as pointer_id (as if ap_receive_activity returned the user)
-        Repatch.real(ActivityPub.Object, :update_existing, [
-          add_ap_object.id,
-          Map.put(attrs, :pointer_id, local_user.id)
-        ])
-      end)
-
-      # the relay actor (@relay_actor) deliberately 404s, so resolving it falls back to the service
-      # character — expected here, so allow it without the test-only raise
-      Bonfire.Federate.ActivityPub.AdapterUtils.allow_service_character_fallback()
-      Bonfire.Federate.ActivityPub.Incoming.receive_activity(add_ap_object)
+      # the row as the old fallback left it, written directly: today an `Add` to a collection no known actor advertises is refused before anything is written, so receiving one no longer produces it
+      {:ok, _} = ActivityPub.Object.update_existing(add_ap_object.id, %{pointer_id: local_user.id})
 
       # Confirm shape A corruption exists
       corrupted = Bonfire.Common.Repo.get!(ActivityPub.Object, add_ap_object.id)
