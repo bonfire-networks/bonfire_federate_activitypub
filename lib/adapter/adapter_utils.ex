@@ -3284,11 +3284,17 @@ defmodule Bonfire.Federate.ActivityPub.AdapterUtils do
     object = e(object, :data, nil) || object
 
     all_known_recipient_characters(activity, object)
-    |> recipients_boundary_circles(activity, is_public?, object["interactionPolicy"])
+    |> recipients_boundary_circles(activity, is_public?, object["interactionPolicy"], object)
   end
 
-  @doc "The boundary and `to_circles` for an incoming object: its recipients, plus its `interactionPolicy` as per-verb grants and denials (`{circle, verbs: [verb: true | false]}`, see `ap_incoming_interaction_policy_to_verb_grants/2`)."
-  def recipients_boundary_circles(recipients, activity, is_public?, interaction_policy \\ []) do
+  @doc "The boundary and `to_circles` for an incoming object: its recipients, plus its `interactionPolicy` as per-verb grants and denials (`{circle, verbs: [verb: true | false]}`, see `ap_incoming_interaction_policy_to_verb_grants/2`). Pass the `object` when it isn't embedded in the activity, so its own addressing counts too (eg. Friendica addresses only the object to the author's followers)."
+  def recipients_boundary_circles(
+        recipients,
+        activity,
+        is_public?,
+        interaction_policy \\ [],
+        object \\ nil
+      ) do
     policy_circles = ap_incoming_interaction_policy_to_verb_grants(activity, interaction_policy)
 
     if is_public? do
@@ -3306,7 +3312,7 @@ defmodule Bonfire.Federate.ActivityPub.AdapterUtils do
 
       {"custom",
        to_circles ++
-         addressed_author_followers_circle_ids(activity) ++
+         addressed_author_followers_circle_ids(activity, object) ++
          Enum.map(
            moderators_if_service_character(Enum.map(recipients || [], &elem(&1, 1))),
            &id/1
@@ -3440,10 +3446,10 @@ defmodule Bonfire.Federate.ActivityPub.AdapterUtils do
 
   Only the author's own collection maps. Another actor's followers collection (eg. of someone the author replies to) is a list that only that actor's server holds, and we can't resolve it: our circle of that actor's followers holds only the followers we know of, and the author may not be allowed to address them. So those are left out, and only the local users named directly get the object.
   """
-  def addressed_author_followers_circle_ids(activity) do
+  def addressed_author_followers_circle_ids(activity, object \\ nil) do
     actor = incoming_actor_data(activity)
 
-    with true <- addressed_to_author_followers?(activity, actor),
+    with true <- addressed_to_author_followers?(activity, actor, object),
          {:ok, %{pointer_id: author_id}} when is_binary(author_id) <-
            ActivityPub.Actor.get_cached(ap_id: e(actor, "id", nil)),
          circle_id when is_binary(circle_id) <-
@@ -3454,12 +3460,12 @@ defmodule Bonfire.Federate.ActivityPub.AdapterUtils do
     end
   end
 
-  @doc "Whether an incoming activity is addressed to its author's own followers collection (as a followers-only post is, and a direct message never is)."
-  def addressed_to_author_followers?(activity, actor_data \\ nil) do
+  @doc "Whether an incoming activity is addressed to its author's own followers collection (as a followers-only post is, and a direct message never is). The collection is the one the author's actor states in its `followers`, whatever its URL. Pass the `object` when it isn't embedded in the activity, since some servers (eg. Friendica) address only the object to the author's followers."
+  def addressed_to_author_followers?(activity, actor_data \\ nil, object \\ nil) do
     circles_by_url = incoming_circles_by_url(actor_data || incoming_actor_data(activity))
 
-    activity
-    |> all_object_recipients()
+    (all_object_recipients(activity) ++
+       if(object, do: all_object_recipients(object), else: []))
     |> Enum.any?(&(circles_by_url[&1] == :followers))
   end
 

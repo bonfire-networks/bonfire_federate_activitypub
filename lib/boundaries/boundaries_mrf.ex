@@ -124,6 +124,11 @@ defmodule Bonfire.Federate.ActivityPub.BoundariesMRF do
       {:ok, activity}
       |> debug("Boundary check OK!")
     else
+      # the blocked-actor-or-instance checks answer `true` when they match, which says nothing to whoever reads the refusal
+      true ->
+        warn("Activity rejected by Boundaries: its actor or instance is blocked")
+        {:reject, "activity from a blocked actor or instance"}
+
       {:reject, e} ->
         warn(e, "Activity rejected by Boundaries")
         {:reject, e}

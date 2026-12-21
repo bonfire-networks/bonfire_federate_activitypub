@@ -65,7 +65,7 @@ defmodule Bonfire.Federate.ActivityPub.IncomingFollowersOnlyTest do
            "the follower isn't in the author's followers circle"
   end
 
-  # `note_id` gives a further post of the same author; `object` is merged into the note, eg. its `interactionPolicy`
+  # `note_id` gives a further post of the same author; `object` is merged into the note, eg. its `interactionPolicy`; `activity_to` addresses the activity differently from its note (as Friendica does)
   defp receive_note(%{to: to, cc: cc} = opts) do
     note_id = Map.get(opts, :note_id, @note)
 
@@ -73,7 +73,11 @@ defmodule Bonfire.Federate.ActivityPub.IncomingFollowersOnlyTest do
       Path.join(@fixtures, "mastodon-post-activity.json")
       |> File.read!()
       |> Jason.decode!()
-      |> Map.merge(%{"to" => to, "cc" => cc, "id" => "#{note_id}/activity"})
+      |> Map.merge(%{
+        "to" => Map.get(opts, :activity_to, to),
+        "cc" => cc,
+        "id" => "#{note_id}/activity"
+      })
       |> Map.update!(
         "object",
         &Map.merge(
@@ -108,6 +112,27 @@ defmodule Bonfire.Federate.ActivityPub.IncomingFollowersOnlyTest do
 
     refute Bonfire.Boundaries.can?(:guest, [:see, :read], post),
            "a guest can read a followers-only post"
+  end
+
+  test "a post whose note alone is addressed to its author's followers (as Friendica sends a reply) can be read by its author's followers here",
+       %{author: author} do
+    follower = fake_user!()
+    non_follower = fake_user!()
+    follow_accepted(follower, author)
+
+    post =
+      receive_note(%{
+        activity_to: [@other_actor],
+        to: [@other_actor, @author_followers, "#{@other_actor}/followers"],
+        cc: []
+      })
+
+    # the positive first
+    assert Bonfire.Boundaries.can?(follower, [:see, :read], post),
+           "a local follower of its author can't read a post whose note alone names the author's followers"
+
+    refute Bonfire.Boundaries.can?(non_follower, [:see, :read], post)
+    refute Bonfire.Boundaries.can?(:guest, [:see, :read], post)
   end
 
   test "a followers-only post from another server can be read by a local user it names", %{

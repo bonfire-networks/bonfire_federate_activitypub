@@ -185,7 +185,8 @@ defmodule Bonfire.Federate.ActivityPub.RelayActorCorruptionTest do
         )
 
       # the row as the old fallback left it, written directly: today an `Add` to a collection no known actor advertises is refused before anything is written, so receiving one no longer produces it
-      {:ok, _} = ActivityPub.Object.update_existing(add_ap_object.id, %{pointer_id: local_user.id})
+      {:ok, _} =
+        ActivityPub.Object.update_existing(add_ap_object.id, %{pointer_id: local_user.id})
 
       # Confirm shape A corruption exists
       corrupted = Bonfire.Common.Repo.get!(ActivityPub.Object, add_ap_object.id)

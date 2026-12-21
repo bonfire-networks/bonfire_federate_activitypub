@@ -319,6 +319,105 @@ defmodule Bonfire.Federate.ActivityPub.IncomingRefusedCancelledTest do
     end
   end
 
+  # a private note that its author's server sent us, addressed to a person elsewhere and to followers of that person: none of the people it names is on this instance, so it cannot be delivered here however often it is retried
+  describe "a private note that names no one on this instance" do
+    setup do
+      {:ok, _other} = ActivityPub.Actor.get_cached_or_fetch(ap_id: @other_actor)
+      :ok
+    end
+
+    defp addressed(%{"object" => object} = create, to) do
+      create
+      |> Map.put("to", to)
+      |> Map.put("cc", [])
+      |> Map.put("object", Map.merge(object, %{"to" => to, "cc" => []}))
+    end
+
+    test "control: addressed to its author's followers as well, is kept as a followers-only post",
+         %{n: n} do
+      create =
+        addressed(note(@other_actor, n), [
+          @other_actor,
+          "#{@remote_actor}/followers",
+          "#{@other_actor}/followers"
+        ])
+
+      assert {:ok, _} = ReceiverWorker.perform(job(create))
+    end
+
+    # the shape Friendica sent: the activity itself is addressed only to the person replied to, while its note is also addressed to the author's followers (whose URL is not `<actor id>/followers`) and to the followers of the person replied to
+    test "control: addressed to its author's followers on the note only, is kept as a followers-only post",
+         %{n: n} do
+      author = "https://friendica.mrpetovan.com/profile/hypolite"
+      replied_to = "https://mastodon.social/users/jplebreton"
+      followers = "https://friendica.mrpetovan.com/followers/hypolite"
+      note_id = "https://friendica.mrpetovan.com/objects/#{n}"
+
+      mock(fn
+        %{method: :get, url: ^author} ->
+          json(
+            Simulate.actor_json(author, "hypolite", %{
+              "followers" => followers,
+              "following" => "https://friendica.mrpetovan.com/following/hypolite"
+            })
+          )
+
+        %{method: :get, url: ^replied_to} ->
+          json(Simulate.actor_json(replied_to, "jplebreton"))
+
+        %{method: :get} ->
+          %Tesla.Env{status: 404, body: ""}
+      end)
+
+      {:ok, _} = ActivityPub.Actor.get_cached_or_fetch(ap_id: author)
+
+      create = %{
+        "@context" => "https://www.w3.org/ns/activitystreams",
+        "id" => "#{note_id}/Create",
+        "type" => "Create",
+        "actor" => author,
+        "to" => [replied_to],
+        "cc" => [],
+        "object" => %{
+          "id" => note_id,
+          "type" => "Note",
+          "attributedTo" => author,
+          "content" => "a reply to someone elsewhere",
+          "inReplyTo" => "https://mastodon.social/users/jplebreton/statuses/#{n}",
+          "to" => [replied_to, followers, "#{replied_to}/followers"],
+          "cc" => [],
+          "published" => DateTime.utc_now() |> DateTime.to_iso8601()
+        }
+      }
+
+      assert {:ok, _} = ReceiverWorker.perform(job(create))
+    end
+
+    test "is cancelled as having no recipient", %{n: n} do
+      create = addressed(note(@other_actor, n), [@other_actor, "#{@other_actor}/followers"])
+
+      assert {:cancel, {:recipient_not_found, reason}} = ReceiverWorker.perform(job(create))
+      assert is_binary(reason)
+    end
+  end
+
+  describe "a Delete of an account on a host we don't federate with" do
+    test "is cancelled as not allowed, which a retry does not change", %{n: n} do
+      Process.put(:federating, :allowlist_only)
+
+      delete = %{
+        "@context" => "https://www.w3.org/ns/activitystreams",
+        "id" => "#{@remote_actor}#delete-#{n}",
+        "type" => "Delete",
+        "actor" => @remote_actor,
+        "to" => [@public],
+        "object" => @remote_actor
+      }
+
+      assert {:cancel, :not_allowed} = ReceiverWorker.perform(job(delete))
+    end
+  end
+
   defp undo_follow(followed_ap_id, n) do
     follow_id = "#{@remote_actor}/follows/#{n}"
 
