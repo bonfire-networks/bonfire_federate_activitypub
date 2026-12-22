@@ -1,0 +1,98 @@
+{
+  "@context": [
+    "https://www.w3.org/ns/activitystreams",
+    "https://w3id.org/security/v1",
+    {
+      "Hashtag": "as:Hashtag",
+      "PropertyValue": "schema:PropertyValue",
+      "automaticApproval": {
+        "@id": "gts:automaticApproval",
+        "@type": "@id"
+      },
+      "canQuote": {
+        "@id": "gts:canQuote",
+        "@type": "@id"
+      },
+      "conversation": "ostatus:conversation",
+      "dfrn": "http://purl.org/macgirvin/dfrn/1.0/",
+      "diaspora": "https://diasporafoundation.org/ns/",
+      "directMessage": "litepub:directMessage",
+      "discoverable": "toot:discoverable",
+      "featured": {
+        "@id": "toot:featured",
+        "@type": "@id"
+      },
+      "gts": "https://gotosocial.org/ns#",
+      "interactionPolicy": {
+        "@id": "gts:interactionPolicy",
+        "@type": "@id"
+      },
+      "litepub": "http://litepub.social/ns#",
+      "manualApproval": {
+        "@id": "gts:manualApproval",
+        "@type": "@id"
+      },
+      "manuallyApprovesFollowers": "as:manuallyApprovesFollowers",
+      "ostatus": "http://ostatus.org#",
+      "quote": "https://w3id.org/fep/044f#quote",
+      "quoteAuthorization": {
+        "@id": "https://w3id.org/fep/044f#quoteAuthorization",
+        "@type": "@id"
+      },
+      "quoteUri": "http://fedibird.com/ns#quoteUri",
+      "quoteUrl": "as:quoteUrl",
+      "schema": "http://schema.org#",
+      "sensitive": "as:sensitive",
+      "toot": "http://joinmastodon.org/ns#",
+      "value": "schema:value",
+      "vcard": "http://www.w3.org/2006/vcard/ns#"
+    }
+  ],
+  "attachment": [],
+  "attributedTo": "https://friendica.local/profile/mayel",
+  "cc": [
+    "https://friendica.local/followers/mayel"
+  ],
+  "content": "A Bonfire interop test event, safe to ignore.<br><a href=\"https://example.com/bonfire-interop\" target=\"_blank\" rel=\"noopener noreferrer\">example.com/bonfire-interop</a>",
+  "contentMap": {
+    "en": "<h3>Bonfire interop 36325 1797946366746424000</h3><div>A Bonfire interop test event, safe to ignore.<br><a href=\"https://example.com/bonfire-interop\" target=\"_blank\" rel=\"noopener noreferrer\">example.com/bonfire-interop</a></div><h4>Starts:</h4><p>Tuesday, December 29, 2026 at 1:32:46 PM UTC</p><h4>Finishes:</h4><p>Tuesday, December 29, 2026 at 3:32:46 PM UTC</p><h4>Location:</h4><p>Grand Place, Grand Place, Brussels</p>"
+  },
+  "conversation": "https://friendica.local/objects/84b6ef2b-116b-2a7b-ff1b-2d2687099344#context",
+  "dfrn:adjust": true,
+  "diaspora:guid": "84b6ef2b-116b-2a7b-ff1b-2d2687099344",
+  "endTime": "2026-12-29T15:32:46+00:00",
+  "id": "https://friendica.local/objects/84b6ef2b-116b-2a7b-ff1b-2d2687099344",
+  "inReplyTo": null,
+  "interactionPolicy": {
+    "canQuote": {
+      "automaticApproval": [
+        "https://www.w3.org/ns/activitystreams#Public"
+      ]
+    }
+  },
+  "location": {
+    "latitude": "50.8469765",
+    "longitude": "4.3527807",
+    "name": "Grand Place, Grand Place, Brussels",
+    "type": "Place"
+  },
+  "name": "Bonfire interop 36325 1797946366746424000",
+  "published": "2026-12-22T13:32:47Z",
+  "replies": {
+    "id": "https://friendica.local/objects/84b6ef2b-116b-2a7b-ff1b-2d2687099344/replies",
+    "totalItems": 0,
+    "type": "Collection"
+  },
+  "sensitive": false,
+  "source": {
+    "content": "[event-summary]Bonfire interop 36325 1797946366746424000[/event-summary][event-description]A Bonfire interop test event, safe to ignore.\nhttps://example.com/bonfire-interop[/event-description][event-start]2026-12-29 13:32:46[/event-start][event-finish]2026-12-29 15:32:46[/event-finish][event-location]Grand Place, Grand Place, Brussels[/event-location]",
+    "mediaType": "text/bbcode"
+  },
+  "startTime": "2026-12-29T13:32:46+00:00",
+  "tag": [],
+  "to": [
+    "https://www.w3.org/ns/activitystreams#Public"
+  ],
+  "type": "Event",
+  "url": "https://friendica.local/display/84b6ef2b-116b-2a7b-ff1b-2d2687099344"
+}

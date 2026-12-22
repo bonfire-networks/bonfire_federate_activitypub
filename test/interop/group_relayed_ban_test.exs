@@ -124,9 +124,10 @@ defmodule Bonfire.Federate.ActivityPub.GroupRelayedBanTest do
     assert banned?(group)
   end
 
-  test "a ban by someone the community does not list as a moderator is cancelled with a reason", %{
-    group: group
-  } do
+  test "a ban by someone the community does not list as a moderator is cancelled with a reason",
+       %{
+         group: group
+       } do
     assert {:cancel, {:not_permitted, reason}} = ReceiverWorker.perform(announced_ban_job(@admin))
     assert reason =~ "moderates the group"
 

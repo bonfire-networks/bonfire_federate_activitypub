@@ -145,7 +145,7 @@ defmodule Bonfire.Federate.ActivityPub.Import.OutboxOps do
 
   # The old account's actor document from an archive (`actor.json`), for when its server no longer answers, eg. the account was deleted after moving. The upload can be forged, so it's only used for the author of the posts it comes with, only when the real one can't be fetched, never with its key (it would let anyone sign as that actor), and it's marked as unverified.
   defp maybe_create_gone_author(%{"id" => id} = actor, activities) when is_binary(id) do
-    with true <- Enum.any?(activities, &(e(&1, "object", "attributedTo", nil) == id)),
+    with true <- Enum.any?(activities, &(id in List.wrap(e(&1, "object", "attributedTo", nil)))),
          {:error, _} <- ActivityPub.Actor.get_cached_or_fetch(ap_id: id) do
       actor
       |> Map.delete("publicKey")

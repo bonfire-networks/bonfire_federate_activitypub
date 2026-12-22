@@ -41,7 +41,8 @@ defmodule Bonfire.Federate.ActivityPub.IncomingImageWithoutMediaTypeTest do
     URI.to_string(%{
       server
       | path: "/xrpc/com.atproto.sync.getBlob",
-        query: "did=did:plc:z72i7hdynmk6r22z27h6tvur&cid=bafkreibme22gw2h7y2h7tg2fhqotaqjucnbc24deqo72b6mkl2egezxhvy"
+        query:
+          "did=did:plc:z72i7hdynmk6r22z27h6tvur&cid=bafkreibme22gw2h7y2h7tg2fhqotaqjucnbc24deqo72b6mkl2egezxhvy"
     })
   end
 

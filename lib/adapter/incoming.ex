@@ -405,6 +405,21 @@ defmodule Bonfire.Federate.ActivityPub.Incoming do
              do: handle_activity_with({:ok, fallback_module}, subject, activity, object),
              else: {:no_federation_module_match, "no type handled as an APActivity"}
            ),
+         # an Undo, and an Accept or Reject of a `Join`, is first routed by the type of what the inner activity was done to, as {"Undo", {"Join", "Group"}}, so that modules can each take the same activity for their own kind of object (before the pair below, which groups claim for any `Join`)
+         {:no_federation_module_match, _} <-
+           if(inner_key = inner_object_key(activity_type, object),
+             do:
+               handle_activity_with(
+                 Bonfire.Federate.ActivityPub.FederationModules.federation_module(
+                   {activity_type, inner_key}
+                 )
+                 |> info("AP attempt #1.1 - with the inner activity's object type"),
+                 subject,
+                 activity,
+                 object
+               ),
+             else: {:no_federation_module_match, "no inner activity with a known object"}
+           ),
          {:no_federation_module_match, _} <-
            if(activity_type && object_type,
              do:
@@ -412,27 +427,12 @@ defmodule Bonfire.Federate.ActivityPub.Incoming do
                  Bonfire.Federate.ActivityPub.FederationModules.federation_module(
                    {activity_type, object_type}
                  )
-                 |> info("AP attempt #1.1 - with activity_type and object_type"),
+                 |> info("AP attempt #1.1a - with activity_type and object_type"),
                  subject,
                  activity,
                  object
                ),
              else: {:no_federation_module_match, "missing activity+object types"}
-           ),
-         # an Undo is also routed by the type of what the undone activity was done to, as {"Undo", {"Join", "Group"}}, so that modules can each take the Undo of the same activity for their own kind of object
-         {:no_federation_module_match, _} <-
-           if(undone_key = undone_object_key(activity_type, object),
-             do:
-               handle_activity_with(
-                 Bonfire.Federate.ActivityPub.FederationModules.federation_module(
-                   {activity_type, undone_key}
-                 )
-                 |> info("AP attempt #1.1a - with Undo and the undone activity's object type"),
-                 subject,
-                 activity,
-                 object
-               ),
-             else: {:no_federation_module_match, "not an Undo of an activity with a known object"}
            ),
          # e.g. an Add/Remove targeting a known collection type (featured, …) → route by
          # {activity_type, target_collection_type} so the owning module (e.g. Pins) handles it
@@ -609,18 +609,19 @@ defmodule Bonfire.Federate.ActivityPub.Incoming do
 
   defp refuse_held_object_as_new(_type, _activity, _object), do: :ok
 
-  # `{type of the undone activity, type of its object}` for an `Undo`, from what we already hold (`get_cached`, never a fetch, as for `collection_target_type/1`): an object that is an actor (a group) is found as one
-  defp undone_object_key("Undo", %{data: %{"type" => undone_type, "object" => undone_object}})
-       when is_binary(undone_type) do
-    with ap_id when is_binary(ap_id) <- ActivityPub.Object.get_ap_id(undone_object),
+  # `{type of the inner activity, type of its object}` for an `Undo`, or an `Accept` or `Reject` of a `Join`, from what we already hold (`get_cached`, never a fetch, as for `collection_target_type/1`): an object that is an actor (a group) is found as one
+  defp inner_object_key(type, %{data: %{"type" => inner_type, "object" => inner_object}})
+       when is_binary(inner_type) and
+              (type == "Undo" or (type in ["Accept", "Reject"] and inner_type == "Join")) do
+    with ap_id when is_binary(ap_id) <- ActivityPub.Object.get_ap_id(inner_object),
          type when is_binary(type) <- cached_type(ap_id) do
-      {undone_type, type}
+      {inner_type, type}
     else
       _ -> nil
     end
   end
 
-  defp undone_object_key(_activity_type, _object), do: nil
+  defp inner_object_key(_activity_type, _object), do: nil
 
   defp cached_type(ap_id) do
     case ActivityPub.Object.get_cached(ap_id: ap_id) do
@@ -1227,11 +1228,12 @@ defmodule Bonfire.Federate.ActivityPub.Incoming do
   defp by_service_actor?(_activity), do: false
 
   # who an object names as its owners: a PeerTube video names its account and its channel
+  # Its `actor` too, the author the library vouched for, who may be posting for a group that `attributedTo` names
   defp owner_ids(object_data) do
-    (object_data["attributedTo"] || object_data["actor"])
-    |> List.wrap()
+    (List.wrap(object_data["attributedTo"]) ++ List.wrap(object_data["actor"]))
     |> Enum.map(&ActivityPub.Object.get_ap_id/1)
     |> Enum.reject(&is_nil/1)
+    |> Enum.uniq()
   end
 
   # Before the object is created under its placeholder's id: the object gets a `Replied` of its own in the placeholder's place, and the pointer is undeleted now rather than once it is created, as whoever is shown it as it is created (`Bonfire.Social.LivePush`, which runs in its creation) checks it exists

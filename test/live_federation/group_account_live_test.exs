@@ -285,26 +285,8 @@ defmodule Bonfire.Federate.ActivityPub.LiveFederation.GroupAccountLiveTest do
     end
   end
 
-  # polls every 5 seconds; the result of `fun` once it is neither nil, false nor [], else nil after `seconds`
-  defp await(fun, seconds) do
-    deadline = System.monotonic_time(:second) + seconds
-    do_await(fun, deadline)
-  end
-
-  defp do_await(fun, deadline) do
-    case fun.() do
-      result when result not in [nil, false, []] ->
-        result
-
-      _ ->
-        if System.monotonic_time(:second) >= deadline do
-          nil
-        else
-          Process.sleep(5_000)
-          do_await(fun, deadline)
-        end
-    end
-  end
+  # every `fun` here asks the remote server
+  defp await(fun, seconds), do: Interop.await_remote(fun, seconds: seconds)
 
   defp ok_or_flunk({:ok, _} = ok, _what), do: ok
   defp ok_or_flunk(other, what), do: flunk("#{what} failed: #{inspect(other)}")

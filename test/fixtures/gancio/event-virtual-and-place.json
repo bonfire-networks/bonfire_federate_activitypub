@@ -1,0 +1,68 @@
+{
+  "@context": [
+    "https://schema.org",
+    "https://www.w3.org/ns/activitystreams",
+    "https://w3id.org/security/v1",
+    {
+      "automaticApproval": "gts:automaticApproval",
+      "canQuote": "gts:canQuote",
+      "interactionPolicy": "gts:interactionPolicy",
+      "quote": "https://w3id.org/fep/044f#quote"
+    }
+  ],
+  "attachment": [
+    {
+      "href": "https://example.com/bonfire-interop",
+      "mediaType": "text/html",
+      "name": "https://example.com/bonfire-interop",
+      "type": "Link"
+    },
+    {
+      "focalPoint": [0, 0],
+      "mediaType": "image/jpeg",
+      "name": "Bonfire interop 180674 1797962213141784000",
+      "type": "Document",
+      "url": "https://demo.gancio.local/media/8404bc05-9cb3-4fe6-a68c-cbfa9a4c0886.jpg"
+    }
+  ],
+  "attributedTo": "https://demo.gancio.local/federation/u/customized",
+  "content": "A Bonfire interop test event, safe to ignore.",
+  "displayEndTime": true,
+  "endTime": "2026-12-29T20:56:53+01:00",
+  "eventStatus": "EventScheduled",
+  "id": "https://demo.gancio.local/federation/m/24296",
+  "interactionPolicy": {
+    "canQuote": {
+      "automaticApproval": "https://www.w3.org/ns/activitystreams#Public"
+    }
+  },
+  "location": [
+    {
+      "type": "VirtualLocation",
+      "url": "https://example.com/bonfire-interop"
+    },
+    {
+      "address": "Grand Place, Brussels",
+      "id": "https://demo.gancio.local/federation/p/4996",
+      "name": "Grand Place",
+      "type": "Place",
+      "url": "https://demo.gancio.local/place/4996/Grand%20Place"
+    }
+  ],
+  "name": "Bonfire interop 180674 1797962213141784000",
+  "published": "2026-12-22T17:56:53.252Z",
+  "startTime": "2026-12-29T18:56:53+01:00",
+  "summary": "<p>Grand Place Tuesday, December 29 at 06:56 PM GMT+1</p>A Bonfire interop test event, safe to ignore.",
+  "tag": [
+    {
+      "href": "https://demo.gancio.local/tag/bonfireinterop",
+      "name": "bonfireinterop",
+      "type": "Hashtag"
+    }
+  ],
+  "timezone": "Europe/Rome",
+  "to": ["https://www.w3.org/ns/activitystreams#Public"],
+  "type": "Event",
+  "updated": "2026-12-22T17:56:53.252Z",
+  "url": "https://demo.gancio.local/event/bonfire-interop-180674-1797962213141784000"
+}

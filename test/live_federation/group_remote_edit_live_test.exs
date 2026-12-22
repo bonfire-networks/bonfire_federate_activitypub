@@ -63,7 +63,7 @@ if Bonfire.Common.Extend.extension_enabled?(:bonfire_classify) do
           MastodonApi.resolve_account(api, group_url)
           |> ok_or_flunk("#{name} could not look up #{group_url}")
 
-        assert Interop.await(
+        assert Interop.await_remote(
                  fn ->
                    match?(
                      {:ok, %{"following" => true}},
@@ -84,7 +84,7 @@ if Bonfire.Common.Extend.extension_enabled?(:bonfire_classify) do
 
         # control: the post itself reached the follower through the group, so a missing edit below is the edit's
         entries =
-          Interop.await(fn -> MastodonApi.entries_showing(api, post_url, group_url) end,
+          Interop.await_remote(fn -> MastodonApi.entries_showing(api, post_url, group_url) end,
             seconds: wait
           )
 
@@ -101,7 +101,8 @@ if Bonfire.Common.Extend.extension_enabled?(:bonfire_classify) do
         end)
 
         edit_shown? =
-          Interop.await(fn -> MastodonApi.shows_text?(api, post_url, group_url, edited_text) end,
+          Interop.await_remote(
+            fn -> MastodonApi.shows_text?(api, post_url, group_url, edited_text) end,
             seconds: wait
           )
 
