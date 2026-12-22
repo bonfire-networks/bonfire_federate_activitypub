@@ -1,6 +1,5 @@
-# dev/test-only, like `Testing.Interop`: not compiled into prod releases at all, and native events only exist with `bonfire_gatherings`, which a flavour may not include
-if Application.compile_env(:bonfire, :env) in [:test, :dev] and
-     Bonfire.Common.Extend.extension_enabled?(:bonfire_gatherings) do
+# dev/test only, and defined with or without `bonfire_gatherings` (which may compile after this app): the test files skip themselves when it is absent
+if Application.compile_env(:bonfire, :env) in [:test, :dev] do
   defmodule Bonfire.Federate.ActivityPub.Testing.Interop.Events do
     @moduledoc """
     Event and RSVP interop probes, on top of `Bonfire.Federate.ActivityPub.Testing.Interop`: small clients that act as a person on a Mobilizon, Friendica or Gancio server, and the probes of our side.
