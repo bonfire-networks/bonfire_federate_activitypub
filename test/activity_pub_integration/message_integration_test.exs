@@ -385,7 +385,7 @@ defmodule Bonfire.Federate.ActivityPub.MessageIntegrationTest do
         remote_activity_json_with_mentions(actor, recipient_actor)
         |> info("json!")
 
-      {:error, _} = ActivityPub.create(params)
+      assert {:cancel, {:rejected, _}} = ActivityPub.create(params)
     end
   end
 
