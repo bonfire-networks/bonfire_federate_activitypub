@@ -66,7 +66,7 @@ defmodule Bonfire.Federate.ActivityPub.QuotePostsWebTest do
         boundary: "public"
       )
 
-    # Before acceptance: fetched AP JSON should NOT have quoteAuthorization
+    # Before acceptance: fetched AP JSON should say what it quotes, but NOT have quoteAuthorization
     pre_obj =
       build_conn()
       |> get("/pub/objects/#{quote_post.id}")
@@ -74,7 +74,7 @@ defmodule Bonfire.Federate.ActivityPub.QuotePostsWebTest do
       |> Jason.decode!()
 
     refute pre_obj["quoteAuthorization"]
-    refute pre_obj["quote"] == context.original_url
+    assert pre_obj["quote"] == context.original_url
 
     # Accept the quote request
     {:ok, accepted_quote} = Quotes.accept_quote(quote_post, context.original_post)

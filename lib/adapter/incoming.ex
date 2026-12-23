@@ -428,7 +428,7 @@ defmodule Bonfire.Federate.ActivityPub.Incoming do
              do:
                handle_activity_with(
                  Bonfire.Federate.ActivityPub.FederationModules.federation_module(
-                   {activity_type, object_type}
+                   {activity_type, revoked_type(activity_type, object) || object_type}
                  )
                  |> info("AP attempt #1.1a - with activity_type and object_type"),
                  subject,
@@ -856,6 +856,19 @@ defmodule Bonfire.Federate.ActivityPub.Incoming do
         previous_pointer_id: previous_pointer_id
       )
 
+      # once linked, as the check finds the authorization through the AP object
+      maybe_check_quote_authorization(object, pointable_object_id)
+
+      # tells the people here whose posts it quotes
+      if !local?,
+        do:
+          Utils.maybe_apply(
+            Bonfire.Social.Quotes,
+            :ap_receive_quotes,
+            [character, pointable_object],
+            fallback_return: nil
+          )
+
       maybe_apply_comments_enabled(character, object, pointable_object_id)
 
       if !local?,
@@ -1085,6 +1098,10 @@ defmodule Bonfire.Federate.ActivityPub.Incoming do
       # a Like/Announce/Follow is an edge no `link_ap_object` ever links, and its AP row is what the pruner deletes: keep its AP id with the edge, for an `Undo` that names it by id alone
       save_edge_canonical_uri(activity, pointable_object)
 
+      # Mastodon sends a quote's authorization in an Update, once the quoted author's server accepted it
+      if e(activity, :data, "type", nil) == "Update",
+        do: maybe_check_quote_authorization(object, id || pointable_object_id)
+
       # an Update can also REOPEN a thread it previously closed, which a create cannot
       maybe_apply_comments_enabled(character, object, id || pointable_object_id,
         updating: e(activity, :data, "type", nil) == "Update"
@@ -1141,6 +1158,23 @@ defmodule Bonfire.Federate.ActivityPub.Incoming do
       fallback_return: nil
     )
   end
+
+  # Queued here rather than in each context module, as any object can quote another
+  defp maybe_check_quote_authorization(%{data: %{"quoteAuthorization" => _} = data}, pointer_id) do
+    Utils.maybe_apply(Bonfire.Social.Quotes, :queue_authorization_check, [data, pointer_id],
+      fallback_return: nil
+    )
+  end
+
+  defp maybe_check_quote_authorization(_object, _pointer_id), do: nil
+
+  # A deleted object reaches us as a `Tombstone`, which `Objects` handles whatever it was. A quote authorization has no local object to delete, only a quote that is no longer approved, so its deletion goes to the module for those
+  defp revoked_type("Delete", %{
+         data: %{"type" => "Tombstone", "formerType" => "QuoteAuthorization" = type}
+       }),
+       do: type
+
+  defp revoked_type(_activity_type, _object), do: nil
 
   # A `Create` received from elsewhere is applied only when its actor is one of the owners of the object it creates: someone else's `Create` can not make a post that is theirs of something another actor owns. An object that names no owner (or an actor, whose `attributedTo` names its moderators) is for the rules about objects with no author, and one of ours (`local`) is not received. A mismatch needs an explicit allowance (`foreign_owner_allowed?/2`).
   defp check_creator_owns_object(%{local: true}, _object), do: :ok

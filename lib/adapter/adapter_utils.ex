@@ -2447,7 +2447,10 @@ defmodule Bonfire.Federate.ActivityPub.AdapterUtils do
     }
     |> then(fn recipients ->
       if opts[:verb] in [:edit, :update, :delete],
-        do: maybe_put_group_followers_bcc(recipients, object),
+        do:
+          recipients
+          |> maybe_put_group_followers_bcc(object)
+          |> maybe_put_quote_participants_bcc(object),
         else: recipients
     end)
     |> debug("determined recipients")
@@ -2712,6 +2715,16 @@ defmodule Bonfire.Federate.ActivityPub.AdapterUtils do
     followers = maybe_object_group_followers_ap_ids(object)
 
     Map.update(recipients, :bcc, followers, &Enum.uniq(List.wrap(&1) ++ followers))
+  end
+
+  # The same for who `object` quotes and who quotes it, or asked to: their server has it because of that
+  defp maybe_put_quote_participants_bcc(recipients, object) do
+    participants =
+      maybe_apply(Bonfire.Social.Quotes, :quote_participants_ap_ids, [object],
+        fallback_return: []
+      )
+
+    Map.update(recipients, :bcc, participants, &Enum.uniq(List.wrap(&1) ++ participants))
   end
 
   # judged the way `ActivityPub.announce/2` judges what it announces, so "public" means the same on both sides

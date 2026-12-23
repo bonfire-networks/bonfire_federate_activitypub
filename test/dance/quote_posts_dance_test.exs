@@ -104,15 +104,12 @@ defmodule Bonfire.Federate.ActivityPub.Dance.QuotePostsTest do
         # Verify quoteAuthorization is present (self-quotes don't need to have authorization, but we include it anyway for now)
         assert ap_json["quoteAuthorization"]
 
-        # Verify FEP-e232 Link tag compatibility
-        link_tags =
-          ap_json["tag"]
-          |> Enum.filter(
-            &(&1["type"] == "Link" and &1["rel"] == "https://misskey-hub.net/ns#_misskey_quote" and
-                &1["href"] == original_url)
-          )
-
-        assert length(link_tags) > 0
+        # the quote is kept as one Link tag (FEP-e232), whose `rel` says that it came in FEP-044f's `quote` field
+        assert ["https://w3id.org/fep/044f#quote"] ==
+                 for(
+                   %{"type" => "Link", "href" => ^original_url} = tag <- ap_json["tag"],
+                   do: tag["rel"]
+                 )
       end)
     end
 
@@ -438,6 +435,61 @@ defmodule Bonfire.Federate.ActivityPub.Dance.QuotePostsTest do
       # Should have an interactionPolicy too
       assert %{"canQuote" => %{"automaticApproval" => _}} = ap_json["interactionPolicy"]
     end
+  end
+
+  # unlike the trusted circle in the next test, the other instance is told that anyone may quote this one (`automaticApproval` has Public), and has to ask for the authorization all the same
+  @tag :test_instance
+  test "remote quote of a local post that anyone may quote is authorized", context do
+    {:ok, open_post} =
+      Posts.publish(
+        current_user: context[:local][:user],
+        post_attrs: %{post_content: %{html_body: "Anyone may quote this"}},
+        boundary: "public",
+        to_circles: [{:local, verbs: [:quote]}, {:activity_pub, verbs: [:quote]}]
+      )
+
+    open_url = Bonfire.Common.URIs.canonical_url(open_post, preload_if_needed: true)
+
+    {:ok, %{data: ap_json}} = ActivityPub.Object.get_cached(pointer: open_post)
+
+    assert ActivityPub.Config.public_uri() in ap_json["interactionPolicy"]["canQuote"][
+             "automaticApproval"
+           ],
+           "control: the post says that anyone may quote it"
+
+    quote_url =
+      TestInstanceRepo.apply(fn ->
+        remote_user = context[:remote][:user]
+
+        assert {:ok, open_on_remote} = AdapterUtils.get_by_url_ap_id_or_username(open_url)
+
+        assert Bonfire.Boundaries.can?(remote_user, :quote, open_on_remote),
+               "control: the other instance knows its user may quote the post"
+
+        {:ok, quote_post} =
+          Posts.publish(
+            current_user: remote_user,
+            post_attrs: %{post_content: %{html_body: "Remote quote of an open post #{open_url}"}},
+            boundary: "public"
+          )
+
+        assert quotes_post(quote_post, open_on_remote)
+
+        assert {:ok, :authorization_verified} =
+                 Quotes.verify_quote_authorization(quote_post, open_on_remote)
+
+        {:ok, %{data: ap_json}} = ActivityPub.Object.get_cached(pointer: quote_post)
+        assert ap_json["quoteAuthorization"]
+
+        Bonfire.Common.URIs.canonical_url(quote_post, preload_if_needed: true)
+      end)
+
+    # and the quoted author's instance has the quote with its authorization
+    assert {:ok, quote_on_local} = AdapterUtils.get_by_url_ap_id_or_username(quote_url)
+    assert quotes_post(quote_on_local, open_post)
+
+    assert {:ok, :authorization_verified} =
+             Quotes.verify_quote_authorization(quote_on_local, open_post)
   end
 
   @tag :test_instance

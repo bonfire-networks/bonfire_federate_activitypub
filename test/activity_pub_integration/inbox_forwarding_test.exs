@@ -422,5 +422,63 @@ defmodule Bonfire.Federate.ActivityPub.InboxForwardingTest do
 
       assert inbox(@follower) in Enum.map(forwards(delete), & &1.args["params"]["inbox"])
     end
+
+    # FEP-044f: "if the recipient owns the quote post, it MUST forward the `Delete` to the audience of the quote post"
+    test "the revocation of our user's quote is forwarded to their followers", context do
+      quoted_url = held_reply(context, nil)["id"]
+      {:ok, %{pointer_id: quoted_id}} = ActivityPub.Object.get_cached(ap_id: quoted_url)
+      quote_post = publish(context.alice, quotes: [quoted_id])
+
+      authorization = %{
+        "id" => "#{@replier}/quote_authorizations/1",
+        "type" => "QuoteAuthorization",
+        "attributedTo" => @replier,
+        "interactingObject" => ap_object(quote_post).data["id"],
+        "interactionTarget" => quoted_url
+      }
+
+      accept =
+        context
+        |> signed("Accept", quote_request_id(quoted_url))
+        |> Map.delete("proof")
+        |> Map.put("result", authorization["id"])
+        |> sign(context.key)
+
+      assert {:ok, _} = deliver(accept)
+      assert quoted?(quote_post), "control: the quote was approved"
+
+      # with the authorization embedded, as Mastodon sends it
+      delete = signed(context, "Delete", authorization)
+      assert {:ok, _} = deliver(delete)
+      refute quoted?(quote_post)
+
+      assert forwards(delete) |> Enum.map(& &1.args["params"]["inbox"]) |> Enum.sort() ==
+               Enum.sort([inbox(@follower), inbox(@other_follower)])
+
+      for %{args: %{"params" => params}} <- forwards(delete),
+          do: assert(Jason.decode!(params["json"]) == delete)
+    end
+  end
+
+  # the id of the queued request to quote `quoted_url`
+  defp quote_request_id(quoted_url) do
+    assert [id] =
+             for(
+               %{args: %{"op" => "publish", "activity_id" => activity_id}} <-
+                 all_enqueued(worker: PublisherWorker),
+               {:ok, %{data: %{"type" => "QuoteRequest", "object" => object, "id" => id}}} <- [
+                 ActivityPub.Object.get_cached(id: activity_id)
+               ],
+               ActivityPub.Object.get_ap_id(object) == quoted_url,
+               do: id
+             )
+
+    id
+  end
+
+  # read again, as the tags loaded on a post can be from before a change
+  defp quoted?(post) do
+    {:ok, post} = Posts.read(post.id, skip_boundary_check: true)
+    post |> repo().preload(:tags, force: true) |> Bonfire.Social.Tags.list_tags_quote() != []
   end
 end

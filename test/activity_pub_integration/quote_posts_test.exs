@@ -6,6 +6,8 @@ defmodule Bonfire.Federate.ActivityPub.QuotePostsTest do
   use Mneme
   @remote_instance "https://mocked.local"
   @remote_actor @remote_instance <> "/users/karen"
+  # an author on another instance than the one that quotes them
+  @quoted_author "https://example.com/users/karen"
 
   setup do
     mock(fn
@@ -76,6 +78,25 @@ defmodule Bonfire.Federate.ActivityPub.QuotePostsTest do
     quote_post
   end
 
+  # the same, for a post with FEP-044f's `quote` of our user's post, which needs the authorization our user gave
+  defp create_authorized_quote_post(context, quote_object) do
+    {:ok, quoted_actor} = ActivityPub.Actor.get_cached(pointer: context.user)
+
+    assert {:ok, %{data: %{"id" => authorization}}} =
+             ActivityPub.quote_authorization(
+               quoted_actor,
+               context.original_url,
+               quote_object["id"]
+             )
+
+    quote_post =
+      create_quote_post(context, Map.put(quote_object, "quoteAuthorization", authorization))
+
+    run_queued_checks()
+
+    repo().preload(quote_post, [:tags, :media], force: true)
+  end
+
   defp assert_valid_quote_post(quote_post, original_post) do
     # Verify no media attachments for quote links
     assert quote_post.media == []
@@ -92,7 +113,34 @@ defmodule Bonfire.Federate.ActivityPub.QuotePostsTest do
     assert Bonfire.Social.FeedLoader.feed_contains?(:remote, quote_post)
   end
 
+  # a local post that anyone, here or elsewhere, may quote without asking
+  defp publish_open_post(user) do
+    assert {:ok, open_post} =
+             Posts.publish(
+               current_user: user,
+               post_attrs: %{post_content: %{html_body: "Anyone may quote this"}},
+               boundary: "public",
+               to_circles: [{:local, verbs: [:quote]}, {:activity_pub, verbs: [:quote]}]
+             )
+
+    open_post
+  end
+
   describe "incoming quote posts with different formats" do
+    # the older formats have no way to ask for approval, so with this tag the quoted post is one that needs none
+    setup context do
+      if context[:anyone_may_quote] do
+        open_post = publish_open_post(context.user)
+
+        %{
+          original_post: open_post,
+          original_url: Bonfire.Common.URIs.canonical_url(open_post, preload_if_needed: true)
+        }
+      else
+        :ok
+      end
+    end
+
     test "FEP-044f primary quote field", context do
       quote_object = %{
         "id" => @remote_instance <> "/pub/" <> Needle.UID.generate(),
@@ -105,10 +153,11 @@ defmodule Bonfire.Federate.ActivityPub.QuotePostsTest do
         "published" => DateTime.utc_now() |> DateTime.to_iso8601()
       }
 
-      quote_post = create_quote_post(context, quote_object)
+      quote_post = create_authorized_quote_post(context, quote_object)
       assert_valid_quote_post(quote_post, context.original_post)
     end
 
+    @tag :anyone_may_quote
     test "ActivityStreams quoteUrl", context do
       quote_object = %{
         "id" => @remote_instance <> "/pub/" <> Needle.UID.generate(),
@@ -125,6 +174,7 @@ defmodule Bonfire.Federate.ActivityPub.QuotePostsTest do
       assert_valid_quote_post(quote_post, context.original_post)
     end
 
+    @tag :anyone_may_quote
     test "Fedibird quoteUri", context do
       quote_object = %{
         "id" => @remote_instance <> "/pub/" <> Needle.UID.generate(),
@@ -141,6 +191,7 @@ defmodule Bonfire.Federate.ActivityPub.QuotePostsTest do
       assert_valid_quote_post(quote_post, context.original_post)
     end
 
+    @tag :anyone_may_quote
     test "Misskey _misskey_quote", context do
       quote_object = %{
         "id" => @remote_instance <> "/pub/" <> Needle.UID.generate(),
@@ -157,6 +208,7 @@ defmodule Bonfire.Federate.ActivityPub.QuotePostsTest do
       assert_valid_quote_post(quote_post, context.original_post)
     end
 
+    @tag :anyone_may_quote
     test "FEP-e232 Link tag with Misskey rel", context do
       quote_object = %{
         "id" => @remote_instance <> "/pub/" <> Needle.UID.generate(),
@@ -181,15 +233,12 @@ defmodule Bonfire.Federate.ActivityPub.QuotePostsTest do
       assert_valid_quote_post(quote_post, context.original_post)
     end
 
-    test "transformer normalises a Bridgy Fed bare ld+json quote Link (no rel) into a single canonical quote tag",
+    test "transformer replaces a Bridgy Fed ld+json Link (no rel) next to a `quoteUrl` with a single canonical quote tag",
          context do
-      # Regression for bonfire-app#1759: Bridgy Fed bridges Bluesky/atproto quotes as a `tag` Link
-      # carrying an ld+json mediaType and a `name` of `"RE: <url>"`, but — unlike Misskey/FEP-044f
-      # — WITHOUT a `rel`. We massage the incoming JSON in `fix_quote` so the bare Link becomes a
-      # single rel-tagged quote Link (otherwise it's mistaken for a regular link → rendered as a
-      # broken duplicate link-preview). This covers the tag-only shape (no top-level quote field).
+      # Regression for bonfire-app#1759: next to `quoteUrl`, Bridgy Fed sends a `tag` Link carrying an ld+json mediaType and a `name` of `"RE: <url>"`, but no `rel`. Kept beside the quote tag, it would be rendered as a broken duplicate link preview.
       bridgy_note = %{
         "type" => "Note",
+        "quoteUrl" => context.original_url,
         "tag" => [
           %{
             "type" => "Link",
@@ -221,6 +270,7 @@ defmodule Bonfire.Federate.ActivityPub.QuotePostsTest do
              ]
     end
 
+    @tag :anyone_may_quote
     test "Bridgy Fed quote (ld+json Link tag without rel) does not create a duplicate link preview",
          context do
       # Full incoming shape as captured from bsky.brid.gy: quoteUrl + _misskey_quote + a bare
@@ -275,7 +325,7 @@ defmodule Bonfire.Federate.ActivityPub.QuotePostsTest do
         ]
       }
 
-      quote_post = create_quote_post(context, quote_object)
+      quote_post = create_authorized_quote_post(context, quote_object)
       assert_valid_quote_post(quote_post, context.original_post)
     end
   end
@@ -307,7 +357,7 @@ defmodule Bonfire.Federate.ActivityPub.QuotePostsTest do
       ]
     }
 
-    quote_post = create_quote_post(context, quote_object)
+    quote_post = create_authorized_quote_post(context, quote_object)
 
     # Should have regular link in attachments/media (but not quote link)
     assert [_] = quote_post.media
@@ -466,20 +516,17 @@ defmodule Bonfire.Federate.ActivityPub.QuotePostsTest do
 
     # Bonfire.Boundaries.Debug.debug_object_acls(context.original_post)
 
-    ## Check ActivityPub representation to verify quote is not included when not yet approved
+    ## Check ActivityPub representation: it says what it quotes, which the quoted author's server needs to approve it, but not that this is approved
 
     # Fetch the ActivityPub JSON representation
     {:ok, %{data: ap_json}} =
       ActivityPub.Object.get_cached(pointer: quote_post)
       |> debug("ActivityPub object for local quote post")
 
-    # Verify the quote field is NOT present
-    refute ap_json["quote"] == context.original_url
-
-    # When user quotes their own post no authorization stamp is required, but we currently add one anyway
+    assert ap_json["quote"] == context.original_url
     refute ap_json["quoteAuthorization"]
 
-    # Verify FEP-e232 Link tag compatibility
+    # no FEP-e232 Link tag yet, as servers that don't know about approvals would show the quote
     link_tags =
       (ap_json["tag"] || [])
       |> Enum.filter(fn tag ->
@@ -532,6 +579,756 @@ defmodule Bonfire.Federate.ActivityPub.QuotePostsTest do
     assert length(post_tags) > 0
   end
 
+  # `automaticApproval` means the quoted author's server answers a QuoteRequest at once, not that none is needed: without its Accept there is no authorization to show, and Mastodon keeps the quote "Pending"
+  describe "a local user quoting a remote post" do
+    test "that approves quotes automatically asks for approval, and has the quote once it is accepted",
+         context do
+      {quoted_url, quoted_post} =
+        receive_quotable_note(context, %{
+          "automaticApproval" => [ActivityPub.Config.public_uri()]
+        })
+
+      quote_post = publish_quote("Quoting this!", quotes: [quoted_post])
+
+      assert [quote_request] = queued_activities("QuoteRequest")
+      assert quote_request["object"] == quoted_url
+      assert @remote_actor in List.wrap(quote_request["to"])
+
+      # Mastodon makes its copy of our post from the one in the request, and drops the request without an answer when that doesn't say what it quotes
+      assert quote_request["instrument"]["quote"] == quoted_url
+
+      assert Bonfire.Social.Tags.list_tags_quote(quote_post) == [],
+             "not quoted before the author's server has answered"
+
+      authorization_url = "#{quoted_url}/quote_authorizations/1"
+
+      assert {:ok, _} =
+               ActivityPub.Federator.Transformer.handle_incoming(%{
+                 "id" => "#{quoted_url}/accepts/1",
+                 "type" => "Accept",
+                 "actor" => @remote_actor,
+                 "to" => [quote_request["actor"]],
+                 "object" => quote_request["id"],
+                 "result" => authorization_url
+               })
+
+      assert [quoted] = Bonfire.Social.Tags.list_tags_quote(quote_post)
+      assert quoted.id == id(quoted_post)
+
+      assert {:ok, %{data: ap_json}} = ActivityPub.Object.get_cached(pointer: id(quote_post))
+      assert ap_json["quote"] == quoted_url
+      assert ap_json["quoteAuthorization"] == authorization_url
+    end
+
+    test "no longer says it is a quote once the author declines, and tells who has the post",
+         context do
+      {quoted_url, quoted_post} = receive_quotable_note(context, manual_approval())
+      quote_post = publish_quote("Quoting this!", quotes: [quoted_post])
+
+      assert [quote_request] = queued_activities("QuoteRequest")
+      assert {:ok, %{data: pending_json}} = ActivityPub.Object.get_cached(pointer: id(quote_post))
+      assert pending_json["quote"] == quoted_url, "control: sent out as a quote"
+
+      assert {:ok, _} =
+               ActivityPub.Federator.Transformer.handle_incoming(%{
+                 "id" => "#{quoted_url}/rejects/1",
+                 "type" => "Reject",
+                 "actor" => @remote_actor,
+                 "to" => [quote_request["actor"]],
+                 "object" => quote_request["id"]
+               })
+
+      assert {:ok, %{data: ap_json}} = ActivityPub.Object.get_cached(pointer: id(quote_post))
+      refute ap_json["quote"]
+
+      assert [update] = queued_activities("Update")
+      assert update["actor"] == quote_request["actor"]
+    end
+
+    # that server got the post in our QuoteRequest, and nobody there has to follow our user or be addressed in the post
+    test "tells the quoted author's server about edits and the deletion of the post, also once it is no longer a quote",
+         context do
+      {quoted_url, quoted_post} = receive_open_note(context)
+      quoter = fake_user!()
+
+      assert {:ok, quote_post} =
+               Posts.publish(
+                 current_user: quoter,
+                 post_attrs: %{post_content: %{html_body: "Quoting this!"}},
+                 boundary: "public",
+                 quotes: [quoted_post]
+               )
+
+      assert {:ok, _} =
+               Bonfire.Social.PostContents.edit(quoter, id(quote_post), %{
+                 html_body: "Quoting this, edited"
+               })
+
+      assert [update] = queued_activities("Update")
+      assert @quoted_author in hidden_recipients(update)
+
+      assert [quote_request] = queued_activities("QuoteRequest")
+      authorization_url = "#{quoted_url}/quote_authorizations/1"
+
+      assert {:ok, _} =
+               ActivityPub.Federator.Transformer.handle_incoming(%{
+                 "id" => "#{quoted_url}/accepts/1",
+                 "type" => "Accept",
+                 "actor" => @quoted_author,
+                 "to" => [quote_request["actor"]],
+                 "object" => quote_request["id"],
+                 "result" => authorization_url
+               })
+
+      assert quoted_ids(quote_post) == [id(quoted_post)], "control: accepted"
+      revoke(context, authorization_url)
+      assert quoted_ids(quote_post) == [], "control: revoked"
+
+      assert {:ok, _} = Bonfire.Social.Objects.delete(quote_post, current_user: quoter)
+
+      assert [delete] = queued_activities("Delete")
+      assert delete["object"] == quote_request["instrument"]["id"]
+      assert @quoted_author in hidden_recipients(delete)
+    end
+
+    test "loses the quote when the author revokes the approval", context do
+      {quoted_url, quoted_post} = receive_open_note(context)
+      quote_post = publish_quote("Quoting this!", quotes: [quoted_post])
+
+      assert [quote_request] = queued_activities("QuoteRequest")
+      authorization_url = "#{quoted_url}/quote_authorizations/1"
+
+      assert {:ok, _} =
+               ActivityPub.Federator.Transformer.handle_incoming(%{
+                 "id" => "#{quoted_url}/accepts/1",
+                 "type" => "Accept",
+                 "actor" => @quoted_author,
+                 "to" => [quote_request["actor"]],
+                 "object" => quote_request["id"],
+                 "result" => authorization_url
+               })
+
+      assert quoted_ids(quote_post) == [id(quoted_post)], "control: accepted"
+
+      revoke(context, authorization_url)
+
+      assert quoted_ids(quote_post) == []
+      assert {:ok, %{data: ap_json}} = ActivityPub.Object.get_cached(pointer: id(quote_post))
+      refute ap_json["quote"]
+      refute ap_json["quoteAuthorization"]
+    end
+
+    test "that approves quotes manually asks for approval", context do
+      {quoted_url, quoted_post} = receive_quotable_note(context, manual_approval())
+      quote_post = publish_quote("Quoting this!", quotes: [quoted_post])
+
+      assert [%{"object" => ^quoted_url}] = queued_activities("QuoteRequest")
+      assert Bonfire.Social.Tags.list_tags_quote(quote_post) == []
+    end
+
+    test "that states no quote policy asks for approval", context do
+      {quoted_url, quoted_post} = receive_quotable_note(context, nil)
+      quote_post = publish_quote("Quoting this!", quotes: [quoted_post])
+
+      assert [%{"object" => ^quoted_url}] = queued_activities("QuoteRequest")
+      assert Bonfire.Social.Tags.list_tags_quote(quote_post) == []
+    end
+
+    # the composer sends the quoted post as its URL in the body too. On `example.com`, as only a real top-level domain is detected as a link in the text
+    test "by its URL in the text asks for approval", context do
+      author = "https://example.com/users/karen"
+
+      {quoted_url, _quoted_post} =
+        receive_quotable_note(context, manual_approval(author), author)
+
+      quote_post = publish_quote("Quoting this! #{quoted_url}")
+
+      assert [%{"object" => ^quoted_url}] = queued_activities("QuoteRequest")
+      assert Bonfire.Social.Tags.list_tags_quote(quote_post) == []
+    end
+
+    # the first contact with a server takes several requests, as it checks our signature by fetching our actor before it answers
+    test "by the URL of a post not seen here before asks for approval, also when its server is slow",
+         context do
+      quick_url = serve_unseen_note(context, 0)
+      publish_quote("Quoting this! #{quick_url}")
+
+      assert [%{"object" => ^quick_url}] = queued_activities("QuoteRequest"),
+             "control: a post we have to fetch first can be quoted"
+
+      slow_url = serve_unseen_note(context, 5_000)
+      publish_quote("Quoting this too! #{slow_url}")
+
+      assert slow_url in Enum.map(queued_activities("QuoteRequest"), & &1["object"])
+    end
+  end
+
+  defp hidden_recipients(activity), do: List.wrap(activity["bcc"])
+
+  # a public note on example.com that is only known to its server, which takes `delay` ms to answer
+  defp serve_unseen_note(context, delay) do
+    url = "#{@quoted_author}/statuses/#{System.unique_integer([:positive])}"
+
+    mock(fn
+      %{method: :get, url: ^url} ->
+        Process.sleep(delay)
+
+        json(%{
+          "@context" => "https://www.w3.org/ns/activitystreams",
+          "id" => url,
+          "type" => "Note",
+          "attributedTo" => @quoted_author,
+          "to" => context.to,
+          "content" => "Quote me",
+          "interactionPolicy" => %{"canQuote" => manual_approval(@quoted_author)},
+          "published" => DateTime.utc_now() |> DateTime.to_iso8601()
+        })
+
+      %{method: :get, url: @quoted_author} ->
+        json(Simulate.actor_json(@quoted_author, "karen"))
+
+      %{method: :get} ->
+        %Tesla.Env{status: 404, body: ""}
+    end)
+
+    url
+  end
+
+  # Karen (on mocked.local) quotes posts by an author on example.com
+  describe "an incoming quote of someone else's post" do
+    test "that needs approval and has no authorization is a link, not a quote", context do
+      {quoted_url, _} =
+        receive_quotable_note(context, manual_approval(@quoted_author), @quoted_author)
+
+      quote_post =
+        receive_quote(context, %{
+          "quote" => quoted_url,
+          "content" => ~s(<p>Look</p><p>RE: <a href="#{quoted_url}">#{quoted_url}</a></p>)
+        })
+
+      run_queued_checks()
+
+      assert quoted_ids(quote_post) == []
+      assert links_to(quote_post, quoted_url) == 1
+    end
+
+    test "that is refused still links to it when the text doesn't", context do
+      {quoted_url, _} =
+        receive_quotable_note(context, manual_approval(@quoted_author), @quoted_author)
+
+      quote_post =
+        receive_quote(context, %{"quote" => quoted_url, "content" => "<p>Look</p>"})
+
+      run_queued_checks()
+
+      assert quoted_ids(quote_post) == []
+      assert links_to(quote_post, quoted_url) == 1
+    end
+
+    # Mastodon's own link in the text is to the post's web page, not its AP id
+    test "that is refused is linked to once when the text links to its web page", context do
+      {quoted_url, _} =
+        receive_quotable_note(context, manual_approval(@quoted_author), @quoted_author)
+
+      web_url = "https://example.com/@karen/#{Path.basename(quoted_url)}"
+
+      {:ok, %{data: data} = ap_object} = ActivityPub.Object.get_cached(ap_id: quoted_url)
+
+      {:ok, _} =
+        ActivityPub.Object.do_update_existing(ap_object, %{data: Map.put(data, "url", web_url)})
+
+      quote_post =
+        receive_quote(context, %{
+          "quote" => quoted_url,
+          "content" => ~s(<p>Look <a href="#{web_url}">here</a></p>)
+        })
+
+      assert quoted_ids(quote_post) == []
+      assert links_to(quote_post, web_url) == 1
+      assert links_to(quote_post, quoted_url) == 0
+    end
+
+    test "with a valid authorization becomes a quote once that was checked", context do
+      {quoted_url, quoted_post} =
+        receive_quotable_note(context, manual_approval(@quoted_author), @quoted_author)
+
+      note_id = new_note_id()
+      authorization = authorization(quoted_url, note_id)
+      serve_authorization(authorization)
+
+      quote_post =
+        receive_quote(context, %{
+          "id" => note_id,
+          "quote" => quoted_url,
+          "quoteAuthorization" => authorization["id"]
+        })
+
+      assert quoted_ids(quote_post) == [], "not quoted before the authorization was checked"
+
+      run_queued_checks()
+      assert quoted_ids(quote_post) == [id(quoted_post)]
+    end
+
+    test "with an authorization given for another post is not a quote, and nothing is sent",
+         context do
+      {quoted_url, _} =
+        receive_quotable_note(context, manual_approval(@quoted_author), @quoted_author)
+
+      authorization = authorization(quoted_url, new_note_id())
+      serve_authorization(authorization)
+
+      quote_post =
+        receive_quote(context, %{
+          "quote" => quoted_url,
+          "quoteAuthorization" => authorization["id"]
+        })
+
+      run_queued_checks()
+
+      assert quoted_ids(quote_post) == []
+      assert links_to(quote_post, quoted_url) == 1
+      assert queued_activities("Reject") == []
+      assert queued_activities("Delete") == []
+    end
+
+    test "with an authorization that doesn't check out leaves the request for our user to answer",
+         context do
+      %{quote_post_id: quote_post_id} =
+        receive_quote_request(context, %{
+          "quoteAuthorization" => "#{@remote_actor}/quote_authorizations/missing"
+        })
+
+      run_queued_checks()
+
+      assert quoted_ids(quote_post_id) == []
+      assert Quotes.requested?(quote_post_id, context.original_post)
+      assert queued_activities("Reject") == []
+    end
+
+    test "becomes a quote when an Update brings the authorization", context do
+      {quoted_url, quoted_post} =
+        receive_quotable_note(context, manual_approval(@quoted_author), @quoted_author)
+
+      note = quote_note(context, %{"quote" => quoted_url})
+      quote_post = create_quote_post(context, note)
+
+      run_queued_checks()
+      assert quoted_ids(quote_post) == [], "control: not quoted without an authorization"
+
+      authorization = authorization(quoted_url, note["id"])
+      serve_authorization(authorization)
+
+      authorized_note = Map.put(note, "quoteAuthorization", authorization["id"])
+      receive_update(context, authorized_note)
+
+      run_queued_checks()
+      assert quoted_ids(quote_post) == [id(quoted_post)]
+
+      receive_update(context, Map.put(authorized_note, "content", "<p>Look, edited</p>"))
+
+      assert quoted_ids(quote_post) == [id(quoted_post)],
+             "an edit keeps the quote while its authorization is checked again"
+
+      receive_update(context, Map.put(note, "content", "<p>Look, edited again</p>"))
+
+      assert quoted_ids(quote_post) == [],
+             "an edit without the authorization is of an unapproved quote"
+
+      assert links_to(quote_post, quoted_url) == 1
+    end
+
+    # FEP-044f: upon a `Delete` of the authorization, third parties MUST consider the quote unapproved
+    test "is no longer a quote once its authorization is revoked", context do
+      {quoted_url, quoted_post} =
+        receive_quotable_note(context, manual_approval(@quoted_author), @quoted_author)
+
+      note_id = new_note_id()
+      %{"id" => authorization_url} = authorization = authorization(quoted_url, note_id)
+      serve_authorization(authorization)
+
+      quote_post =
+        receive_quote(context, %{
+          "id" => note_id,
+          "quote" => quoted_url,
+          "quoteAuthorization" => authorization_url
+        })
+
+      run_queued_checks()
+      assert quoted_ids(quote_post) == [id(quoted_post)], "control: authorized"
+
+      revoke(context, authorization_url)
+      assert quoted_ids(quote_post) == []
+    end
+
+    test "that anyone may quote is not a quote with an authorization that isn't valid", context do
+      {quoted_url, quoted_post} = receive_open_note(context)
+
+      quote_post =
+        receive_quote(context, %{
+          "quote" => quoted_url,
+          "quoteAuthorization" => "#{@quoted_author}/quote_authorizations/missing"
+        })
+
+      assert quoted_ids(quote_post) == [id(quoted_post)], "control: the policy allows it"
+
+      run_queued_checks()
+      assert quoted_ids(quote_post) == []
+    end
+
+    test "that anyone may quote doesn't come back with an edit once it was revoked", context do
+      {quoted_url, quoted_post} = receive_open_note(context)
+
+      note = quote_note(context, %{"quote" => quoted_url})
+      %{"id" => authorization_url} = authorization = authorization(quoted_url, note["id"])
+      serve_authorization(authorization)
+
+      quote_post =
+        create_quote_post(context, Map.put(note, "quoteAuthorization", authorization_url))
+
+      run_queued_checks()
+      assert quoted_ids(quote_post) == [id(quoted_post)], "control: authorized"
+
+      receive_update(context, Map.put(note, "content", "<p>Look, edited</p>"))
+
+      assert quoted_ids(quote_post) == [id(quoted_post)],
+             "control: an edit keeps a quote that the policy allows"
+
+      revoke(context, authorization_url)
+      assert quoted_ids(quote_post) == []
+
+      receive_update(context, Map.put(note, "content", "<p>Look, edited again</p>"))
+      run_queued_checks()
+      assert quoted_ids(quote_post) == []
+    end
+
+    test "that anyone may quote is a quote without an authorization", context do
+      {quoted_url, quoted_post} = receive_open_note(context)
+
+      quote_post = receive_quote(context, %{"quote" => quoted_url})
+      assert quoted_ids(quote_post) == [id(quoted_post)]
+    end
+
+    # an older server can't ask, but that doesn't give it the author's consent
+    test "that needs approval is a link when it comes from an older server too", context do
+      {quoted_url, _} =
+        receive_quotable_note(context, manual_approval(@quoted_author), @quoted_author)
+
+      remote_quote = receive_quote(context, %{"quoteUrl" => quoted_url})
+      assert quoted_ids(remote_quote) == []
+      assert links_to(remote_quote, quoted_url) == 1
+
+      quote_of_ours = receive_quote(context, %{"quoteUrl" => context.original_url})
+      assert quoted_ids(quote_of_ours) == []
+      assert links_to(quote_of_ours, context.original_url) == 1
+    end
+
+    test "that only its author may quote is a link", context do
+      {quoted_url, _} =
+        receive_quotable_note(
+          context,
+          %{"automaticApproval" => [@quoted_author]},
+          @quoted_author
+        )
+
+      quote_post = receive_quote(context, %{"quoteUrl" => quoted_url})
+      assert quoted_ids(quote_post) == []
+      assert links_to(quote_post, quoted_url) == 1
+    end
+
+    # as from software that doesn't know about quotes, eg. PeerTube
+    test "that states no quote policy is a quote, whichever field it came in", context do
+      {quoted_url, quoted_post} = receive_quotable_note(context, nil, @quoted_author)
+
+      assert receive_quote(context, %{"quote" => quoted_url}) |> quoted_ids() == [id(quoted_post)]
+
+      assert receive_quote(context, %{"quoteUrl" => quoted_url}) |> quoted_ids() == [
+               id(quoted_post)
+             ]
+    end
+
+    test "can also be of the author's own post, without an authorization", context do
+      {quoted_url, quoted_post} = receive_quotable_note(context, manual_approval())
+
+      quote_post = receive_quote(context, %{"quote" => quoted_url})
+      assert quoted_ids(quote_post) == [id(quoted_post)]
+    end
+  end
+
+  # a link is a quote when the policy of what it links to allows it, or there is none
+  describe "an incoming post that only links to" do
+    test "a local post anyone may quote is a quote of it", context do
+      open_post = publish_open_post(context.user)
+      url = Bonfire.Common.URIs.canonical_url(open_post, preload_if_needed: true)
+
+      quote_post =
+        receive_quote(context, %{"content" => ~s(<p>See <a href="#{url}">this</a></p>)})
+
+      assert quoted_ids(quote_post) == [id(open_post)]
+    end
+
+    test "a remote post anyone may quote is a quote of it", context do
+      {url, linked_post} = receive_open_note(context)
+
+      quote_post =
+        receive_quote(context, %{"content" => ~s(<p>See <a href="#{url}">this</a></p>)})
+
+      assert quoted_ids(quote_post) == [id(linked_post)]
+      assert queued_activities("QuoteRequest") == []
+    end
+
+    test "a post that needs approval stays a link, and nobody is asked", context do
+      {url, _} =
+        receive_quotable_note(context, manual_approval(@quoted_author), @quoted_author)
+
+      remote_link =
+        receive_quote(context, %{"content" => ~s(<p>See <a href="#{url}">this</a></p>)})
+
+      assert quoted_ids(remote_link) == []
+      assert links_to(remote_link, url) == 1
+
+      local_link =
+        receive_quote(context, %{
+          "content" => ~s(<p>See <a href="#{context.original_url}">this</a></p>)
+        })
+
+      assert quoted_ids(local_link) == []
+      refute Quotes.requested?(id(local_link), context.original_post)
+      assert queued_activities("QuoteRequest") == []
+    end
+
+    # FEP-e232: a `tag` that links to an AP object, without a `rel` that says it is a quote
+    test "a post in a tag that doesn't say it is a quote follows its policy", context do
+      {closed_url, _} =
+        receive_quotable_note(context, manual_approval(@quoted_author), @quoted_author)
+
+      closed_link =
+        receive_quote(context, %{"tag" => [object_link(closed_url, "RE: #{closed_url}")]})
+
+      assert quoted_ids(closed_link) == []
+      assert links_to(closed_link, closed_url) == 1
+
+      {open_url, open_post} = receive_open_note(context)
+
+      open_link = receive_quote(context, %{"tag" => [object_link(open_url, "Something")]})
+      assert quoted_ids(open_link) == [id(open_post)]
+    end
+
+    # as from software that doesn't know about quotes
+    test "a post that states no quote policy is a quote of it", context do
+      {url, linked_post} = receive_quotable_note(context, nil, @quoted_author)
+
+      quote_post =
+        receive_quote(context, %{"content" => ~s(<p>See <a href="#{url}">this</a></p>)})
+
+      assert quoted_ids(quote_post) == [id(linked_post)]
+    end
+
+    # a profile has no quote policy either, but is no post to quote
+    test "someone's profile stays a link", context do
+      # so that we know of them
+      receive_open_note(context)
+
+      quote_post =
+        receive_quote(context, %{
+          "content" => ~s(<p>See <a href="#{@quoted_author}">them</a></p>)
+        })
+
+      assert quoted_ids(quote_post) == []
+      assert links_to(quote_post, @quoted_author) == 1
+    end
+
+    test "a post anyone may quote, next to a declared quote, is only a link", context do
+      {quoted_url, _} = receive_quotable_note(context, manual_approval())
+      {url, _} = receive_open_note(context)
+
+      quote_post =
+        receive_quote(context, %{
+          "quote" => quoted_url,
+          "content" => ~s(<p>See <a href="#{url}">this</a></p>)
+        })
+
+      assert [quoted_id] = quoted_ids(quote_post)
+      assert {:ok, %{pointer_id: ^quoted_id}} = ActivityPub.Object.get_cached(ap_id: quoted_url)
+      assert links_to(quote_post, url) == 1
+    end
+  end
+
+  defp object_link(url, name) do
+    %{
+      "type" => "Link",
+      "mediaType" => "application/ld+json; profile=\"https://www.w3.org/ns/activitystreams\"",
+      "name" => name,
+      "href" => url
+    }
+  end
+
+  # by an author on example.com, whose policy lets anyone quote it
+  defp receive_open_note(context) do
+    receive_quotable_note(
+      context,
+      %{"automaticApproval" => [ActivityPub.Config.public_uri()]},
+      @quoted_author
+    )
+  end
+
+  # the quoted author on example.com deletes the authorization they gave
+  defp revoke(context, authorization_url) do
+    serve_authorization(%{
+      "id" => authorization_url,
+      "type" => "Tombstone",
+      "formerType" => "QuoteAuthorization"
+    })
+
+    ActivityPub.Federator.Transformer.handle_incoming(%{
+      "id" => authorization_url <> "#delete",
+      "type" => "Delete",
+      "actor" => @quoted_author,
+      "to" => context.to,
+      "object" => authorization_url
+    })
+    |> debug("revoked")
+  end
+
+  defp new_note_id, do: "#{@remote_actor}/statuses/#{System.unique_integer([:positive])}"
+
+  # a public note by Karen on mocked.local, with `fields` on top
+  defp quote_note(context, fields) do
+    Map.merge(
+      %{
+        "id" => new_note_id(),
+        "type" => "Note",
+        "attributedTo" => context.actor.ap_id,
+        "to" => context.to,
+        "content" => "<p>Look</p>",
+        "published" => DateTime.utc_now() |> DateTime.to_iso8601()
+      },
+      fields
+    )
+  end
+
+  defp receive_quote(context, fields), do: create_quote_post(context, quote_note(context, fields))
+
+  # with a `tag` list even when it's empty, as Mastodon sends
+  defp receive_update(context, note) do
+    note = Map.put_new(note, "tag", [])
+
+    assert {:ok, _} =
+             ActivityPub.Federator.Transformer.handle_incoming(%{
+               "type" => "Update",
+               "id" => "#{note["id"]}#updates/#{System.unique_integer([:positive])}",
+               "actor" => context.actor.ap_id,
+               "to" => context.to,
+               "object" =>
+                 Map.put(
+                   note,
+                   "updated",
+                   DateTime.utc_now() |> DateTime.add(60) |> DateTime.to_iso8601()
+                 )
+             })
+  end
+
+  # what the quoted author's server serves as its consent to `note_id` quoting `quoted_url`
+  defp authorization(quoted_url, note_id) do
+    %{
+      "@context" => "https://www.w3.org/ns/activitystreams",
+      "id" => "#{@quoted_author}/quote_authorizations/#{System.unique_integer([:positive])}",
+      "type" => "QuoteAuthorization",
+      "attributedTo" => @quoted_author,
+      "interactingObject" => note_id,
+      "interactionTarget" => quoted_url
+    }
+  end
+
+  defp serve_authorization(%{"id" => url} = authorization) do
+    mock(fn
+      %{method: :get, url: ^url} -> json(authorization)
+      %{method: :get, url: @quoted_author} -> json(Simulate.actor_json(@quoted_author, "karen"))
+      %{method: :get, url: @remote_actor} -> json(Simulate.actor_json(@remote_actor))
+      %{method: :get} -> %Tesla.Env{status: 404, body: ""}
+    end)
+  end
+
+  # authorizations are checked in the background, as that fetches them from the quoted author's server
+  defp run_queued_checks, do: Oban.drain_queue(queue: :remote_fetcher)
+
+  # read again, as the tags already loaded on a post can be from before a check
+  defp quoted_ids(post) do
+    assert {:ok, post} = Posts.read(id(post), skip_boundary_check: true)
+
+    post
+    |> repo().preload(:tags, force: true)
+    |> Bonfire.Social.Tags.list_tags_quote()
+    |> Enum.map(&id/1)
+  end
+
+  # how many links to `url` the stored text has
+  defp links_to(post, url) do
+    assert {:ok, %{post_content: %{html_body: html}}} =
+             Posts.read(id(post), skip_boundary_check: true)
+
+    html |> Floki.parse_fragment!() |> Floki.find(~s(a[href="#{url}"])) |> length()
+  end
+
+  defp manual_approval(author \\ @remote_actor) do
+    %{
+      "automaticApproval" => [author],
+      "manualApproval" => [ActivityPub.Config.public_uri()]
+    }
+  end
+
+  # an incoming public note by the remote `author`, with `can_quote` as its quote policy (none when nil), which its server also serves. Returns its URL and our copy of it
+  defp receive_quotable_note(context, can_quote, author \\ @remote_actor) do
+    url = "#{author}/statuses/#{System.unique_integer([:positive])}"
+
+    note =
+      %{
+        "@context" => "https://www.w3.org/ns/activitystreams",
+        "id" => url,
+        "type" => "Note",
+        "attributedTo" => author,
+        "to" => context.to,
+        "content" => "Quote me",
+        "published" => DateTime.utc_now() |> DateTime.to_iso8601()
+      }
+      |> then(
+        &if(can_quote,
+          do: Map.put(&1, "interactionPolicy", %{"canQuote" => can_quote}),
+          else: &1
+        )
+      )
+
+    mock(fn
+      %{method: :get, url: ^url} -> json(note)
+      %{method: :get, url: ^author} -> json(Simulate.actor_json(author, "karen"))
+      %{method: :get} -> %Tesla.Env{status: 404, body: ""}
+    end)
+
+    assert {:ok, %{pointer: %{id: pointer_id}}} =
+             ActivityPub.Federator.Transformer.handle_incoming(%{
+               "type" => "Create",
+               "id" => url <> "/activity",
+               "actor" => author,
+               "to" => context.to,
+               "object" => note
+             })
+
+    assert {:ok, post} = Posts.read(pointer_id, skip_boundary_check: true)
+    {url, repo().maybe_preload(post, :peered)}
+  end
+
+  defp publish_quote(text, opts \\ []) do
+    assert {:ok, quote_post} =
+             Posts.publish(
+               [
+                 current_user: fake_user!(),
+                 post_attrs: %{post_content: %{html_body: text}},
+                 boundary: "public"
+               ] ++ opts
+             )
+
+    quote_post
+  end
+
   # Mastodon keeps a quote "Pending" until the quoted author's server sends an Accept whose `object` is the QuoteRequest it sent, addressed to the quoting account, with a `result` it can fetch on the same host
   test "approving a quote request from Mastodon queues an Accept that Mastodon can match to its QuoteRequest",
        context do
@@ -579,6 +1376,47 @@ defmodule Bonfire.Federate.ActivityPub.QuotePostsTest do
     assert authorization["interactionTarget"] == quoted_ap_id
   end
 
+  # Mastodon sends it again when our first answer took too long
+  test "a quote request delivered again is cancelled rather than retried, and still waits for our user",
+       context do
+    %{received: received, quote_post_id: quote_post_id} = receive_quote_request(context)
+
+    assert {:cancel, :already_exists} =
+             ActivityPub.Federator.Workers.ReceiverWorker.perform(%Oban.Job{
+               args: %{
+                 "op" => "incoming_ap_doc",
+                 "params" => received,
+                 "repo" => repo(),
+                 "signed_by" => received["actor"]
+               }
+             })
+
+    assert Quotes.requested?(quote_post_id, context.original_post)
+  end
+
+  # their server fetched our post to quote it, and nobody there has to follow our user
+  test "editing or deleting a post tells the server of who quoted it, also after declining the quote",
+       context do
+    %{request: request} = receive_quote_request(context)
+
+    assert {:ok, _} =
+             Bonfire.Social.PostContents.edit(context.user, id(context.original_post), %{
+               html_body: "This is my edited content"
+             })
+
+    assert [update] = queued_activities("Update")
+    assert @remote_actor in hidden_recipients(update)
+
+    assert {:ok, _} = Quotes.reject(id(request), current_user: context.user)
+
+    assert {:ok, _} =
+             Bonfire.Social.Objects.delete(context.original_post, current_user: context.user)
+
+    assert [delete] = queued_activities("Delete")
+    assert delete["object"] == context.original_url
+    assert @remote_actor in hidden_recipients(delete)
+  end
+
   # The Decline button on the quote request notification sends `quote_reject` with the request's id, which the LiveHandler hands to `Quotes.reject/2` as the quoted post's author. Mastodon keeps the quote "Pending" until it gets a Reject whose `object` is its QuoteRequest, addressed to the quoting account.
   test "declining a quote request from Mastodon queues a Reject that Mastodon can match to its QuoteRequest",
        context do
@@ -598,7 +1436,109 @@ defmodule Bonfire.Federate.ActivityPub.QuotePostsTest do
     assert reject["actor"] == actor_ap_id(context.user)
   end
 
-  # control: the same decline for a quote post by a local user
+  # FEP-044f: an accepted quote is revoked by deleting its authorization, as a Reject doesn't make that invalid for whoever checks it again
+  test "revoking a quote from Mastodon that was approved deletes its authorization, and tells who quoted",
+       context do
+    %{accept: %{"result" => authorization_url}, note_id: note_id} =
+      receive_quote_request_and_approve(context)
+
+    assert {:ok, %{pointer_id: quote_post_id}} = ActivityPub.Object.get_cached(ap_id: note_id)
+    assert quoted_ids(quote_post_id) == [id(context.original_post)], "control: approved"
+
+    # as the "Remove quote" button does
+    assert {:ok, _} =
+             Quotes.reject_quote(quote_post_id, id(context.original_post),
+               current_user: context.user
+             )
+
+    assert quoted_ids(quote_post_id) == []
+
+    assert [%{"object" => ^authorization_url} = delete] = queued_activities("Delete")
+
+    assert @remote_actor in (List.wrap(delete["to"]) ++
+                               List.wrap(delete["cc"]) ++ List.wrap(delete["bcc"]))
+
+    assert queued_activities("Reject") == []
+
+    assert {:ok, %{data: %{"type" => "Tombstone"}}} =
+             ActivityPub.Object.get_cached(ap_id: authorization_url)
+  end
+
+  # the authorization's id is made from the ids of the two posts, and the one that was deleted keeps its id
+  test "approving a quote again after revoking it gives a new authorization", context do
+    %{accept: %{"result" => revoked_url}, note_id: note_id} =
+      receive_quote_request_and_approve(context)
+
+    {:ok, %{pointer_id: quote_post_id}} = ActivityPub.Object.get_cached(ap_id: note_id)
+    {:ok, quote_post} = Posts.read(quote_post_id, skip_boundary_check: true)
+
+    assert {:ok, _} =
+             Quotes.reject_quote(quote_post, context.original_post, current_user: context.user)
+
+    assert {:ok, _} =
+             Quotes.accept_quote(quote_post, context.original_post, current_user: context.user)
+
+    assert quoted_ids(quote_post) == [id(context.original_post)]
+
+    assert [new_url] = for(%{"result" => url} <- queued_accepts(), url != revoked_url, do: url)
+
+    assert {:ok, %{data: %{"type" => "QuoteAuthorization", "interactingObject" => ^note_id}}} =
+             ActivityPub.Object.get_cached(ap_id: new_url)
+  end
+
+  # Mastodon refuses an authorization that isn't by the author of the quoted post
+  test "a local quote of a local post anyone may quote has an authorization by the quoted author",
+       context do
+    quote_post = publish_quote("Quoting this!", quotes: [publish_open_post(context.user)])
+
+    assert {:ok, %{data: %{"quoteAuthorization" => url}}} =
+             ActivityPub.Object.get_cached(pointer: id(quote_post))
+
+    assert {:ok, %{data: authorization}} = ActivityPub.Object.get_cached(ap_id: url)
+    assert authorization["attributedTo"] == actor_ap_id(context.user)
+  end
+
+  # a server that doesn't know about approvals sends no QuoteRequest, but our user is told and can take the quote back all the same
+  describe "a quote of our user's post that anyone may quote, from a server that can't ask" do
+    setup context do
+      open_post = publish_open_post(context.user)
+      url = Bonfire.Common.URIs.canonical_url(open_post, preload_if_needed: true)
+
+      {:ok, open_post: open_post, open_url: url}
+    end
+
+    test "tells our user, who can revoke it", context do
+      quote_post = receive_quote(context, %{"quoteUrl" => context.open_url})
+      assert quoted_ids(quote_post) == [id(context.open_post)], "control: embedded"
+
+      assert {:ok, %{accepted_at: %DateTime{}} = request} =
+               Quotes.requested(id(quote_post), context.open_post)
+
+      %{edges: notifications} =
+        Bonfire.Social.FeedLoader.feed(:notifications, current_user: context.user)
+
+      assert id(request) in Enum.map(notifications, & &1.activity.id)
+
+      assert {:ok, _} =
+               Quotes.reject_quote(id(quote_post), id(context.open_post),
+                 current_user: context.user
+               )
+
+      assert quoted_ids(quote_post) == []
+    end
+
+    test "also when it is only linked to in the text", context do
+      quote_post =
+        receive_quote(context, %{
+          "content" => ~s(<p>See <a href="#{context.open_url}">this</a></p>)
+        })
+
+      assert {:ok, %{accepted_at: %DateTime{}}} =
+               Quotes.requested(id(quote_post), context.open_post)
+    end
+  end
+
+  # control: the same decline as from Mastodon, for a quote post by a local user
   test "declining a quote request from a local user rejects it", context do
     other_user = fake_user!()
 
@@ -641,20 +1581,24 @@ defmodule Bonfire.Federate.ActivityPub.QuotePostsTest do
   end
 
   # A Mastodon user quotes our user's post, which needs approval: Mastodon sends only a QuoteRequest, with the quote post inlined as `instrument`
-  defp receive_quote_request(context) do
+  defp receive_quote_request(context, note_fields \\ %{}) do
     n = System.unique_integer([:positive])
     note_id = "#{@remote_actor}/statuses/#{n}"
     quote_request_id = "#{note_id}/quote_request"
 
-    note = %{
-      "id" => note_id,
-      "type" => "Note",
-      "attributedTo" => @remote_actor,
-      "content" => "<p>Quoting this!</p><p>RE: #{context.original_url}</p>",
-      "quote" => context.original_url,
-      "to" => context.to,
-      "published" => DateTime.utc_now() |> DateTime.to_iso8601()
-    }
+    note =
+      Map.merge(
+        %{
+          "id" => note_id,
+          "type" => "Note",
+          "attributedTo" => @remote_actor,
+          "content" => "<p>Quoting this!</p><p>RE: #{context.original_url}</p>",
+          "quote" => context.original_url,
+          "to" => context.to,
+          "published" => DateTime.utc_now() |> DateTime.to_iso8601()
+        },
+        note_fields
+      )
 
     mock(fn
       %{method: :get, url: @remote_actor} ->
@@ -667,14 +1611,15 @@ defmodule Bonfire.Federate.ActivityPub.QuotePostsTest do
         %Tesla.Env{status: 404, body: ""}
     end)
 
-    assert {:ok, _} =
-             ActivityPub.Federator.Transformer.handle_incoming(%{
-               "id" => quote_request_id,
-               "type" => "QuoteRequest",
-               "actor" => @remote_actor,
-               "object" => context.original_url,
-               "instrument" => note
-             })
+    received = %{
+      "id" => quote_request_id,
+      "type" => "QuoteRequest",
+      "actor" => @remote_actor,
+      "object" => context.original_url,
+      "instrument" => note
+    }
+
+    assert {:ok, _} = ActivityPub.Federator.Transformer.handle_incoming(received)
 
     assert {:ok, %{pointer_id: quote_post_id}} = ActivityPub.Object.get_cached(ap_id: note_id)
 
@@ -682,6 +1627,7 @@ defmodule Bonfire.Federate.ActivityPub.QuotePostsTest do
            "control: the quote needs approval"
 
     %{
+      received: received,
       request: request,
       quote_request_id: quote_request_id,
       note_id: note_id,

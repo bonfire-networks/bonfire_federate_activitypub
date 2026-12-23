@@ -158,7 +158,7 @@ if Application.compile_env(:bonfire, :env) in [:test, :dev] do
     end
 
     @doc """
-    Posts a status. Options: `:in_reply_to_id`, `:visibility` (default `"public"`), `:spoiler_text`, `:quoted_status_id` (Mastodon 4.5+ quotes).
+    Posts a status. Options: `:in_reply_to_id`, `:visibility` (default `"public"`), `:spoiler_text`, `:quoted_status_id` and `:quote_approval_policy` (`"public"`, `"followers"` or `"nobody"`; both are for Mastodon 4.5+ quotes).
     """
     def post_status(%__MODULE__{} = client, text, opts \\ []) do
       body =
@@ -166,9 +166,14 @@ if Application.compile_env(:bonfire, :env) in [:test, :dev] do
         |> put_unless_nil(:in_reply_to_id, opts[:in_reply_to_id])
         |> put_unless_nil(:spoiler_text, opts[:spoiler_text])
         |> put_unless_nil(:quoted_status_id, opts[:quoted_status_id])
+        |> put_unless_nil(:quote_approval_policy, opts[:quote_approval_policy])
 
       post(client, "/api/v1/statuses", body)
     end
+
+    @doc "Removes the account's own status from the status that quotes it (Mastodon 4.5+), by both statuses' ids on this server."
+    def revoke_quote(%__MODULE__{} = client, status_id, quoting_status_id),
+      do: post(client, "/api/v1/statuses/#{status_id}/quotes/#{quoting_status_id}/revoke")
 
     def delete_status(%__MODULE__{} = client, status_id),
       do: request(client, :delete, "/api/v1/statuses/#{status_id}", "", [])

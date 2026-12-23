@@ -1,6 +1,6 @@
 defmodule Bonfire.Federate.ActivityPub.LiveFederation.QuoteAcceptLiveTest do
   @moduledoc """
-  A quote of one of our posts, made on a real server, that our user accepts (GitHub #1803, "Accepted Quote Post showing as Pending in Mastodon"). The account quotes our user's public post, which needs approval, so the server sends us a `QuoteRequest` and shows the quote as pending. Our user accepts it the way the "Accept quote" button on the notification does, and the server must then show the quote as accepted.
+  A quote of one of our posts, made on a real server, that our user accepts (GitHub #1803, "Accepted Quote Post showing as Pending in Mastodon"), removes after accepting it, or declines. The account quotes our user's public post, which needs approval, so the server sends us a `QuoteRequest` and shows the quote as pending. Our user answers the way the buttons on the notification do, and the server must then show the quote as accepted, revoked or rejected. `quote_request_live_test.exs` has the opposite direction.
 
   It needs an account on the server, and a bore tunnel so the server can fetch our post back. The URL and an access token (scopes `read`, `write`, `follow`) go in the git-ignored `.env`, as for `edit_live_test.exs`. `AP_CAPTURE_JSON=1` also records the `QuoteRequest` as it arrived, under `fixtures/captured/<host>/`, for `interop/mastodon_quote_request_ui_test.exs`:
 
@@ -9,7 +9,7 @@ defmodule Bonfire.Federate.ActivityPub.LiveFederation.QuoteAcceptLiveTest do
 
   A server whose two variables are not set is skipped. `LIVE_TEST_ACCEPT_WAIT` (seconds, default 600) is how long each step waits for the server.
 
-  ⚠️ It acts as a real person: the account posts a quote of a test post. The quote and the post are deleted when the test ends.
+  ⚠️ It acts as a real person: in each of the two tests the account quotes a test post, in a private mention of our user. The quote and the post are deleted when the test ends.
   """
   use Bonfire.Federate.ActivityPub.DataCase, async: false
 
@@ -34,13 +34,45 @@ defmodule Bonfire.Federate.ActivityPub.LiveFederation.QuoteAcceptLiveTest do
     @tag skip:
            MastodonApi.from_env(name) == nil &&
              "set LIVE_TEST_#{String.upcase(name)}_URL and LIVE_TEST_#{String.upcase(name)}_TOKEN in .env"
-    @tag timeout: :timer.minutes(20)
-    test "#{name}: a quote of our post that our user accepts shows as accepted there" do
-      run(unquote(name))
+    @tag timeout: :timer.minutes(45)
+    test "#{name}: a quote of our post that our user accepts shows as accepted there, and as revoked once they remove it" do
+      with_waiting_quote(unquote(name), fn context ->
+        # what the "Accept quote" button on the notification calls (`Bonfire.Social.Objects.LiveHandler`, `quote_accept`)
+        {:ok, _} =
+          Quotes.accept(id(context.request), current_user: context.author)
+          |> ok_or_flunk("accepting the quote request")
+
+        context.assert_shown_as.("accepted")
+
+        # what removing the quote later calls (`quote_remove`)
+        {:ok, _} =
+          Quotes.reject_quote(context.quote_post_id, id(context.post),
+            current_user: context.author
+          )
+          |> ok_or_flunk("removing the accepted quote")
+
+        context.assert_shown_as.("revoked")
+      end)
+    end
+
+    @tag skip:
+           MastodonApi.from_env(name) == nil &&
+             "set LIVE_TEST_#{String.upcase(name)}_URL and LIVE_TEST_#{String.upcase(name)}_TOKEN in .env"
+    @tag timeout: :timer.minutes(45)
+    test "#{name}: a quote of our post that our user declines shows as rejected there" do
+      with_waiting_quote(unquote(name), fn context ->
+        # what the notification's decline button calls (`quote_reject`)
+        {:ok, _} =
+          Quotes.reject(id(context.request), current_user: context.author)
+          |> ok_or_flunk("declining the quote request")
+
+        context.assert_shown_as.("rejected")
+      end)
     end
   end
 
-  defp run(name) do
+  # the account quotes our user's post, `answer` is called once the request has reached our user, and both posts are deleted at the end
+  defp with_waiting_quote(name, answer) do
     api = MastodonApi.from_env(name)
     wait = String.to_integer(System.get_env("LIVE_TEST_ACCEPT_WAIT") || "600")
 
@@ -63,9 +95,13 @@ defmodule Bonfire.Federate.ActivityPub.LiveFederation.QuoteAcceptLiveTest do
 
       since = DateTime.utc_now()
 
+      # a private mention, so that only our server gets it: a public quote goes to every server where the account has a follower, and they all fetch our post, which is too much for the test's database connections and leaves copies that our deletion doesn't reach. Mastodon only allows it when the quoted author is mentioned.
       {:ok, quote_status} =
-        MastodonApi.post_status(api, "Quoting a Bonfire post #{unique()}",
-          quoted_status_id: quoted["id"]
+        MastodonApi.post_status(
+          api,
+          "@#{author.character.username}@#{URI.parse(post_ap_id).host} Quoting a Bonfire post #{unique()}",
+          quoted_status_id: quoted["id"],
+          visibility: "direct"
         )
         |> ok_or_flunk("posting a quote of #{post_ap_id} on #{name}")
 
@@ -91,28 +127,24 @@ defmodule Bonfire.Federate.ActivityPub.LiveFederation.QuoteAcceptLiveTest do
           Quotes.requested(quote_post_id, post)
           |> ok_or_flunk("control: the quote should be waiting for our user's approval")
 
-        # what the "Accept quote" button on the notification calls (`Bonfire.Social.Objects.LiveHandler`, `quote_accept`)
-        {:ok, _} =
-          Quotes.accept(id(request), current_user: author)
-          |> ok_or_flunk("accepting the quote request")
+        answer.(%{
+          author: author,
+          post: post,
+          request: request,
+          quote_post_id: quote_post_id,
+          assert_shown_as: &assert_shown_as(name, api, quote_status["id"], &1, wait)
+        })
 
-        accepted? =
-          Interop.await_remote(
-            fn ->
-              match?(
-                {:ok, %{"quote" => %{"state" => "accepted"}}},
-                MastodonApi.status(api, quote_status["id"])
-              )
-            end,
-            seconds: wait
-          )
+        # before the quote is deleted, as that is how we know that the server has our post: nobody there follows our user
+        Bonfire.Social.Objects.delete(post, current_user: author)
 
-        IO.puts(
-          "after our Accept, #{name} shows the quote as #{if accepted?, do: "accepted", else: "STILL NOT accepted"}"
-        )
+        assert Interop.await_remote(
+                 fn -> match?({:error, {404, _}}, MastodonApi.status(api, quoted["id"])) end,
+                 seconds: wait
+               ),
+               "#{name} still has our post #{wait}s after we deleted it, as status #{quoted["id"]}"
 
-        assert accepted?,
-               "#{name} still does not show the quote as accepted after #{wait}s, so our Accept did not arrive or was not matched to its QuoteRequest; it shows: #{inspect(MastodonApi.status(api, quote_status["id"]))}"
+        IO.puts("our post is gone from #{name} too")
       after
         # the account is a real person's: the quote is deleted, so it leaves their profile
         case MastodonApi.delete_status(api, quote_status["id"]) do
@@ -124,8 +156,29 @@ defmodule Bonfire.Federate.ActivityPub.LiveFederation.QuoteAcceptLiveTest do
         end
       end
     after
-      Bonfire.Social.Objects.delete(post, current_user: author)
+      # when something failed before it was deleted above
+      with {:ok, post} <- Bonfire.Posts.read(id(post), current_user: author) do
+        Bonfire.Social.Objects.delete(post, current_user: author)
+      end
     end
+  end
+
+  defp assert_shown_as(name, api, quote_status_id, state, wait) do
+    shown? =
+      Interop.await_remote(
+        fn ->
+          match?(
+            {:ok, %{"quote" => %{"state" => ^state}}},
+            MastodonApi.status(api, quote_status_id)
+          )
+        end,
+        seconds: wait
+      )
+
+    IO.puts("#{name} shows the quote as #{if shown?, do: state, else: "STILL NOT #{state}"}")
+
+    assert shown?,
+           "#{name} still does not show the quote as #{state} after #{wait}s, so our answer did not arrive or was not matched to the quote; it shows: #{inspect(MastodonApi.status(api, quote_status_id))}"
   end
 
   defp ok_or_flunk({:ok, _} = ok, _what), do: ok
