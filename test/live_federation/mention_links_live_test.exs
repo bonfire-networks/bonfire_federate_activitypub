@@ -63,7 +63,7 @@ defmodule Bonfire.Federate.ActivityPub.LiveFederation.MentionLinksLiveTest do
     try do
       # Mastodon fetches cards in the background after storing the status, so wait for one: a status with no card at all would pass a `nil` check without proving anything
       link_status =
-        Interop.await(
+        Interop.await_remote(
           fn ->
             case status_on(api, ap_id(link_post)) do
               %{"card" => %{}} = status -> status

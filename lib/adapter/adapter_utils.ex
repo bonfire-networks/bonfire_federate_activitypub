@@ -998,10 +998,9 @@ defmodule Bonfire.Federate.ActivityPub.AdapterUtils do
 
         # For reactions/boosts, the author of the target content is the relevant party
         type in ["Like", "Dislike", "Announce", "EmojiReact"] ->
-          [
-            e(object, "attributedTo", nil) || e(object, "actor", nil),
-            e(object, :attributedTo, nil) || e(object, :actor, nil)
-          ]
+          # all of them, as `attributedTo` may be a list
+          List.wrap(e(object, "attributedTo", nil) || e(object, "actor", nil)) ++
+            List.wrap(e(object, :attributedTo, nil) || e(object, :actor, nil))
 
         # Accept/Reject respond to an activity; check the actor of the wrapped activity
         type in ["Accept", "Reject", "TentativeAccept", "TentativeReject"] ->

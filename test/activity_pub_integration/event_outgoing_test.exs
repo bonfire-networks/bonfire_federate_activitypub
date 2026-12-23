@@ -161,6 +161,24 @@ if Bonfire.Common.Extend.extension_enabled?(:bonfire_gatherings) do
 
     defp host(ap_id), do: URI.parse(ap_id).host
 
+    # the image of a new event as it is in the JSON delivered to followers. Uploaded as the composer does, with the file's name not kept in the metadata
+    defp delivered_image(me, me_actor, metadata) do
+      {:ok, image} =
+        Bonfire.Files.upload(
+          Bonfire.Files.ImageUploader,
+          me,
+          Bonfire.Files.Simulation.image_file(),
+          %{client_name: "holiday photo.png", metadata: metadata}
+        )
+
+      event = create!(me, event_attrs(%{uploaded_media: [image]}))
+
+      assert [%{json: json} | _] = APPublisher.prepare_publish_params(me_actor, activity!(event))
+      assert %{"object" => %{"attachment" => [attachment]}} = Jason.decode!(json)
+
+      attachment
+    end
+
     describe "the Event a composer event sends" do
       setup do
         stub_geocoder()
@@ -209,6 +227,19 @@ if Bonfire.Common.Extend.extension_enabled?(:bonfire_gatherings) do
         refute Map.has_key?(data, "externalParticipationUrl")
 
         assert @public in List.wrap(data["to"])
+      end
+
+      # Mobilizon drops an attached image whose `name` is not a string, and others read `name` out as the alt text, so with none it is empty rather than a file name
+      test "delivers an image that has no alt text or caption with an empty name", %{
+        me: me,
+        me_actor: me_actor
+      } do
+        assert %{"type" => "Image", "name" => ""} = delivered_image(me, me_actor, %{})
+      end
+
+      test "delivers an image's alt text as its name", %{me: me, me_actor: me_actor} do
+        assert %{"type" => "Image", "name" => "A photo of the hall"} =
+                 delivered_image(me, me_actor, %{"alt" => "A photo of the hall"})
       end
 
       test "says how it takes answers from who may attend it: `open` is free to join, with automatic approval for its audience",
@@ -440,6 +471,45 @@ if Bonfire.Common.Extend.extension_enabled?(:bonfire_gatherings) do
                  object["location"]
 
         assert name == geo.name
+      end
+
+      # the "Edit" action of an event's menu saves through `PostContents.edit/4`, as for a post
+      test "of its title and text sends an Update that is still the whole Event", %{
+        me: me,
+        me_actor: me_actor
+      } do
+        stub_geocoder()
+        event = create!(me, place_attrs(), "public", "on_request")
+        created = object!(event)
+
+        assert {:ok, _} =
+                 Bonfire.Social.PostContents.edit(me, event.id, %{
+                   name: "Winter party",
+                   html_body: "<p>Bring a blanket</p>"
+                 })
+
+        assert [update] = queued_of_type("Update", event)
+        assert [%{json: json} | _] = APPublisher.prepare_publish_params(me_actor, update)
+        assert %{"type" => "Update", "object" => object} = Jason.decode!(json)
+
+        assert object["type"] == "Event"
+        assert object["id"] == created["id"]
+        assert object["name"] == "Winter party"
+        assert object["content"] =~ "Bring a blanket"
+        refute object["content"] =~ "Come along"
+
+        assert DateTime.compare(datetime!(object["startTime"]), @begin) == :eq
+        assert DateTime.compare(datetime!(object["endTime"]), @end_) == :eq
+
+        assert [%{"type" => "Place", "name" => "Garden Hall"}, %{"type" => "VirtualLocation"}] =
+                 object["location"]
+
+        assert object["joinMode"] == "restricted"
+        assert object["interactionPolicy"]["canAttend"] == %{"manualApproval" => [@public]}
+
+        for key <- ["summary", "timezone", "location", "attributedTo"] do
+          assert object[key] == created[key], "#{key} changed: #{inspect(object[key])}"
+        end
       end
     end
 

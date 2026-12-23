@@ -1,0 +1,31 @@
+{
+  "@context": [
+    "https://join-lemmy.org/context.json",
+    "https://www.w3.org/ns/activitystreams"
+  ],
+  "type": "Person",
+  "id": "https://lemmy.local/u/BrikoX",
+  "preferredUsername": "BrikoX",
+  "inbox": "https://lemmy.local/u/BrikoX/inbox",
+  "outbox": "https://lemmy.local/u/BrikoX/outbox",
+  "publicKey": {
+    "id": "https://lemmy.local/u/BrikoX#main-key",
+    "owner": "https://lemmy.local/u/BrikoX",
+    "publicKeyPem": "-----BEGIN PUBLIC KEY-----\nMIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAyA2ekVYT4uFDrYPDb6Tt\nwBNTMoICE51EiTw34DRK4C3+faXbrPLNXMxTVraGiY/Dvx9VURcIhqxNvTFBr/9P\n76dTFmnXlH5okEv9F8bvBQcwQwl52JF3uh+G0eW91XXxKGF/2Vp2suP9gCqCJDUL\ntMjFOEkgpeuR5z1fei9ojsHv0tyx5DDPkcY9Jqtr2+WVLRGkgkOdHlxgL8bTB6U7\nThk9TwO6aGEKAjXq/ObWXRit9yyfzQZIS9OCHoZBbMEe7exJ773U2zzlCV8W08ys\nCCN+4tXypUBYvGRmEtQAwRjV40pdELG9XYrDso1pm4uzRtQLKVxOq/X62Dg2ikLb\nyQIDAQAB\n-----END PUBLIC KEY-----\n"
+  },
+  "name": "BrikoX",
+  "summary": "<p>Humanitarian who believes in the framework of international law.</p>\n<p>Have strong opinions, but welcome all civil discussions.</p>",
+  "source": {
+    "content": "Humanitarian who believes in the framework of international law. \n\nHave strong opinions, but welcome all civil discussions.",
+    "mediaType": "text/markdown"
+  },
+  "icon": {
+    "type": "Image",
+    "url": "https://lemmy.local/pictrs/image/ae32f815-d151-4b05-92eb-2eb86270a335.webp"
+  },
+  "matrixUserId": "@brikox:unredacted.local",
+  "endpoints": {
+    "sharedInbox": "https://lemmy.local/inbox"
+  },
+  "published": "2023-07-09T04:50:48.404980Z"
+}

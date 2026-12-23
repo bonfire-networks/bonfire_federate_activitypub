@@ -46,7 +46,10 @@ defmodule Bonfire.Federate.ActivityPub.Boundaries.ActorBlockFeedsTest do
     )
 
     recipient = fake_user!(@local_actor)
-    assert {:error, _} = receive_remote_activity_to([recipient, ActivityPub.Config.public_uri()])
+
+    assert {:cancel, {:rejected, _}} =
+             receive_remote_activity_to([recipient, ActivityPub.Config.public_uri()])
+
     # refute Bonfire.Social.FeedLoader.feed_contains?(:remote, post, current_user: recipient)
   end
 end

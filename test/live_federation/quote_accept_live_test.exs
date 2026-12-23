@@ -97,7 +97,7 @@ defmodule Bonfire.Federate.ActivityPub.LiveFederation.QuoteAcceptLiveTest do
           |> ok_or_flunk("accepting the quote request")
 
         accepted? =
-          Interop.await(
+          Interop.await_remote(
             fn ->
               match?(
                 {:ok, %{"quote" => %{"state" => "accepted"}}},

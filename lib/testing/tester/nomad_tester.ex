@@ -186,7 +186,7 @@ if Application.compile_env(:bonfire, :env) in [:test, :dev] do
 
     defp maybe_await(%{api: _, wait: wait}, follow, uri) do
       # asked once more, so the failure says why
-      Interop.await(
+      Interop.await_remote(
         fn ->
           case follow.() do
             {:ok, _} = ok -> ok

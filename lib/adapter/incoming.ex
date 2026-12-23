@@ -90,7 +90,8 @@ defmodule Bonfire.Federate.ActivityPub.Incoming do
     )
 
     case fetch_final_object(target_id,
-           return_tombstones: e(activity.data, "type", nil) == "Delete"
+           return_tombstones: e(activity.data, "type", nil) == "Delete",
+           addressed_to: delivered_to(activity)
          ) do
       {:ok, target} ->
         debug(target, "fetched target")
@@ -299,7 +300,8 @@ defmodule Bonfire.Federate.ActivityPub.Incoming do
 
       # info(activity, "activity")
       case fetch_final_object(object_id,
-             return_tombstones: is_deleted?
+             return_tombstones: is_deleted?,
+             addressed_to: delivered_to(activity)
            ) do
         {:ok, object} ->
           debug(object, "fetched object")
@@ -331,7 +333,8 @@ defmodule Bonfire.Federate.ActivityPub.Incoming do
     for object_id <- object_ids do
       with {:ok, o} <-
              fetch_final_object(object_id,
-               return_tombstones: e(activity.data, "type", nil) == "Delete"
+               return_tombstones: e(activity.data, "type", nil) == "Delete",
+               addressed_to: delivered_to(activity)
              ) do
         o
       end
@@ -405,6 +408,21 @@ defmodule Bonfire.Federate.ActivityPub.Incoming do
              do: handle_activity_with({:ok, fallback_module}, subject, activity, object),
              else: {:no_federation_module_match, "no type handled as an APActivity"}
            ),
+         # an Undo, and an Accept or Reject of a `Join`, is first routed by the type of what the inner activity was done to, as {"Undo", {"Join", "Group"}}, so that modules can each take the same activity for their own kind of object (before the pair below, which groups claim for any `Join`)
+         {:no_federation_module_match, _} <-
+           if(inner_key = inner_object_key(activity_type, object),
+             do:
+               handle_activity_with(
+                 Bonfire.Federate.ActivityPub.FederationModules.federation_module(
+                   {activity_type, inner_key}
+                 )
+                 |> info("AP attempt #1.1 - with the inner activity's object type"),
+                 subject,
+                 activity,
+                 object
+               ),
+             else: {:no_federation_module_match, "no inner activity with a known object"}
+           ),
          {:no_federation_module_match, _} <-
            if(activity_type && object_type,
              do:
@@ -412,27 +430,12 @@ defmodule Bonfire.Federate.ActivityPub.Incoming do
                  Bonfire.Federate.ActivityPub.FederationModules.federation_module(
                    {activity_type, object_type}
                  )
-                 |> info("AP attempt #1.1 - with activity_type and object_type"),
+                 |> info("AP attempt #1.1a - with activity_type and object_type"),
                  subject,
                  activity,
                  object
                ),
              else: {:no_federation_module_match, "missing activity+object types"}
-           ),
-         # an Undo is also routed by the type of what the undone activity was done to, as {"Undo", {"Join", "Group"}}, so that modules can each take the Undo of the same activity for their own kind of object
-         {:no_federation_module_match, _} <-
-           if(undone_key = undone_object_key(activity_type, object),
-             do:
-               handle_activity_with(
-                 Bonfire.Federate.ActivityPub.FederationModules.federation_module(
-                   {activity_type, undone_key}
-                 )
-                 |> info("AP attempt #1.1a - with Undo and the undone activity's object type"),
-                 subject,
-                 activity,
-                 object
-               ),
-             else: {:no_federation_module_match, "not an Undo of an activity with a known object"}
            ),
          # e.g. an Add/Remove targeting a known collection type (featured, …) → route by
          # {activity_type, target_collection_type} so the owning module (e.g. Pins) handles it
@@ -609,18 +612,19 @@ defmodule Bonfire.Federate.ActivityPub.Incoming do
 
   defp refuse_held_object_as_new(_type, _activity, _object), do: :ok
 
-  # `{type of the undone activity, type of its object}` for an `Undo`, from what we already hold (`get_cached`, never a fetch, as for `collection_target_type/1`): an object that is an actor (a group) is found as one
-  defp undone_object_key("Undo", %{data: %{"type" => undone_type, "object" => undone_object}})
-       when is_binary(undone_type) do
-    with ap_id when is_binary(ap_id) <- ActivityPub.Object.get_ap_id(undone_object),
+  # `{type of the inner activity, type of its object}` for an `Undo`, or an `Accept` or `Reject` of a `Join`, from what we already hold (`get_cached`, never a fetch, as for `collection_target_type/1`): an object that is an actor (a group) is found as one
+  defp inner_object_key(type, %{data: %{"type" => inner_type, "object" => inner_object}})
+       when is_binary(inner_type) and
+              (type == "Undo" or (type in ["Accept", "Reject"] and inner_type == "Join")) do
+    with ap_id when is_binary(ap_id) <- ActivityPub.Object.get_ap_id(inner_object),
          type when is_binary(type) <- cached_type(ap_id) do
-      {undone_type, type}
+      {inner_type, type}
     else
       _ -> nil
     end
   end
 
-  defp undone_object_key(_activity_type, _object), do: nil
+  defp inner_object_key(_activity_type, _object), do: nil
 
   defp cached_type(ap_id) do
     case ActivityPub.Object.get_cached(ap_id: ap_id) do
@@ -635,6 +639,11 @@ defmodule Bonfire.Federate.ActivityPub.Incoming do
     end
   end
 
+  # Whom the activity is for: as its delivery said (which knows whose inbox it came to), else as its addressing says
+  defp delivered_to(activity),
+    do: e(activity, :delivered_to, nil) || ActivityPub.Utils.delivered_to(activity.data)
+
+  # `addressed_to:` (the local actors the activity is for) has the fetch signed as one of them, so its origin serves what it shows that actor
   defp fetch_final_object(object_id, opts) do
     case ActivityPub.Federator.Fetcher.get_cached_or_fetch_object(
            object_id,
@@ -760,7 +769,9 @@ defmodule Bonfire.Federate.ActivityPub.Incoming do
     if existing_id && !e(activity, :local, false) do
       link_ap_object(object, existing_id,
         activity: activity,
-        previous_pointer_id: e(object, :pointer_id, nil)
+        previous_pointer_id: e(object, :pointer_id, nil),
+        # another row may already have this pointer
+        held?: true
       )
     end
 
@@ -1061,8 +1072,11 @@ defmodule Bonfire.Federate.ActivityPub.Incoming do
             Types.uid(pointable_object_id)
             |> debug("uiid")
 
+      # the activity's row takes the pointer of what it made (a like, a follow, …), unless a row holds it already: what was returned may be the post or group it acts on, which keeps it on its own row, or a like or follow made by the same activity sent before. Costs one lookup by pointer
       if id && !is_in(e(activity, :data, "type", nil), ["Update", "Delete"]) do
-        with activity_id when not is_nil(activity_id) <- Enums.id(activity) do
+        with activity_id when not is_nil(activity_id) <- Enums.id(activity),
+             # uncached, as a miss is the usual answer and `get_cached/1` would log and remember it
+             {:error, :not_found} <- ActivityPub.Object.get_uncached(pointer: id) do
           ActivityPub.Object.update_existing(activity_id, %{pointer_id: id})
         end
       end
@@ -1227,11 +1241,12 @@ defmodule Bonfire.Federate.ActivityPub.Incoming do
   defp by_service_actor?(_activity), do: false
 
   # who an object names as its owners: a PeerTube video names its account and its channel
+  # Its `actor` too, the author the library vouched for, who may be posting for a group that `attributedTo` names
   defp owner_ids(object_data) do
-    (object_data["attributedTo"] || object_data["actor"])
-    |> List.wrap()
+    (List.wrap(object_data["attributedTo"]) ++ List.wrap(object_data["actor"]))
     |> Enum.map(&ActivityPub.Object.get_ap_id/1)
     |> Enum.reject(&is_nil/1)
+    |> Enum.uniq()
   end
 
   # Before the object is created under its placeholder's id: the object gets a `Replied` of its own in the placeholder's place, and the pointer is undeleted now rather than once it is created, as whoever is shown it as it is created (`Bonfire.Social.LivePush`, which runs in its creation) checks it exists
@@ -1281,6 +1296,8 @@ defmodule Bonfire.Federate.ActivityPub.Incoming do
   Called from two places on purpose, and it is the same work either way. `Bonfire.Social.Acts.Federate` calls it INSIDE the creation epic, so later acts in that epic can resolve the object and federate it: that is what lets a group relay a post it has just accepted, and a remote post mentioning a local category be boosted into it. `receive_object/…` calls it afterwards for everything that never runs an epic (media, unrecognised activities), where it is the only link there is.
 
   The second call in an ingest costs a map lookup rather than two writes: both happen in the same process, so what has already been linked is remembered there.
+
+  Limitations: the pointer goes on the object's `ap_object` row, found by its struct id, else by its AP id (a cached lookup); the activity's row (`opts[:activity]`) gets it only when the object has no row. Only for an object we already held (`opts[:held?]`) does it check whether another row has `pointer_id`: the object's row takes it from its own `Create`'s row, and from no other. Otherwise the unique index refuses a second row, and the failed update is logged, not returned.
   """
   def link_ap_object(object, pointer_id, opts \\ [])
 
@@ -1311,12 +1328,7 @@ defmodule Bonfire.Federate.ActivityPub.Incoming do
         end
 
         # attach the local pointer to the AP object (for both local C2S and remote)
-        maybe_set_pointer_on_ap_object(
-          object,
-          opts[:activity],
-          pointer_id,
-          opts[:previous_pointer_id]
-        )
+        maybe_set_pointer_on_ap_object(object, opts[:activity], pointer_id, opts)
 
         Process.put(marker, pointer_id)
     end
@@ -1355,17 +1367,72 @@ defmodule Bonfire.Federate.ActivityPub.Incoming do
     end
   end
 
-  defp maybe_set_pointer_on_ap_object(object, activity, pointer_id, previous_pointer_id) do
-    object_id = id(object) || id(activity)
+  # The pointer goes on the object's own row. An object given as bare data, with no row id (eg. a `Create` handed over again with its object embedded, see `Transformer.handle_incoming/2`), has its row found by its AP id: the activity's row must not take the pointer of an object that has a row, as only one row can hold it
+  defp maybe_set_pointer_on_ap_object(object, activity, pointer_id, opts) do
+    row = if !id(object), do: object_row(object)
+    own_row_id = id(object) || id(row)
+    object_id = own_row_id || id(activity)
+    previous_pointer_id = opts[:previous_pointer_id] || e(row, :pointer_id, nil)
 
     if object_id &&
          (is_nil(previous_pointer_id) or
-            previous_pointer_id != pointer_id),
-       do:
-         ActivityPub.Object.update_existing(object_id, %{
-           pointer_id: pointer_id
-         })
-         |> debug("pointer_id update")
+            previous_pointer_id != pointer_id) do
+      # uncached, as a miss is a usual answer and `get_cached/1` would log and remember it
+      case opts[:held?] && ActivityPub.Object.get_uncached(pointer: pointer_id) do
+        {:ok, %{id: holder_id} = holder} when holder_id != object_id ->
+          if own_row_id && create_of?(holder, object),
+            do: move_pointer(holder, own_row_id, pointer_id),
+            else:
+              warn(
+                holder_id,
+                "another AP object holds pointer #{pointer_id}, so it is left there"
+              )
+
+        _ ->
+          ActivityPub.Object.update_existing(object_id, %{
+            pointer_id: pointer_id
+          })
+          |> debug("pointer_id update")
+      end
+    end
+  end
+
+  # whether this row is the `Create` of this very object, which holds its pointer while the object has no row
+  defp create_of?(%{data: %{"type" => "Create", "object" => created}}, object) do
+    ap_id = ActivityPub.Object.get_ap_id(object)
+    is_binary(ap_id) and ActivityPub.Object.get_ap_id(created) == ap_id
+  end
+
+  defp create_of?(_holder, _object), do: false
+
+  # both updates or neither, so the pointer is never lost
+  defp move_pointer(holder, row_id, pointer_id) do
+    repo().transact_with(fn ->
+      with {:ok, cleared} <-
+             ActivityPub.Object.do_update_existing(holder, %{pointer_id: nil}),
+           {:ok, linked} <-
+             ActivityPub.Object.update_existing(row_id, %{pointer_id: pointer_id}) do
+        {:ok, {cleared, linked}}
+      end
+    end)
+    |> case do
+      {:ok, _} = moved ->
+        moved
+
+      e ->
+        # the cache may have been refreshed with what was then rolled back
+        ActivityPub.Object.invalidate_cache(holder)
+        error(e, "could not move the pointer to the object's row")
+    end
+  end
+
+  defp object_row(object) do
+    with ap_id when is_binary(ap_id) <- e(object, :data, "id", nil),
+         {:ok, row} <- ActivityPub.Object.get_cached(ap_id: ap_id) do
+      row
+    else
+      _ -> nil
+    end
   end
 
   def no_federation_module_match(error, attrs \\ nil) do

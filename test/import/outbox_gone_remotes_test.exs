@@ -125,6 +125,22 @@ defmodule Bonfire.Federate.ActivityPub.Import.OutboxGoneRemotesTest do
   defp creator_id(pointer_id),
     do: Bonfire.Common.Repo.get(Bonfire.Data.Social.Created, pointer_id).creator_id
 
+  test "the archive's actor document becomes the author of a post naming them in an `attributedTo` list",
+       %{user: user, requests: requests, key_a: key} do
+    host = host()
+    author = "https://#{host}/users/gone"
+    serve(requests, %{author => :gone})
+    actor = actor_document(author, host, key)
+    post = note(author)
+    activity = post |> create() |> put_in(["object", "attributedTo"], [author])
+
+    assert %{success: 1} = import!(user, [activity], actor: actor)
+
+    assert {:ok, character} = AdapterUtils.get_character_by_ap_id(author)
+    assert creator_id(pointer_id(post["id"])) == id(character)
+    assert e(character, :character, :username, nil) =~ actor["preferredUsername"]
+  end
+
   for failure <- @failures do
     describe "when the author's server answers #{failure}" do
       test "an embedded post imports and the importer boosts it", %{

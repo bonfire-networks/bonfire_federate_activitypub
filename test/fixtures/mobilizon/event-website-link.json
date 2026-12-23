@@ -1,0 +1,60 @@
+{
+  "@context": [
+    "https://www.w3.org/ns/activitystreams",
+    "https://w3id.org/security/v1"
+  ],
+  "actor": "https://mobilizon.local/@mayel",
+  "anonymousParticipationEnabled": null,
+  "attachment": [
+    {
+      "href": "https://example.com/bonfire-interop",
+      "mediaType": "text/html",
+      "name": "Website",
+      "type": "Link"
+    }
+  ],
+  "attributedTo": "https://mobilizon.local/@mayel",
+  "category": "MEETING",
+  "cc": ["https://mobilizon.local/@mayel/followers"],
+  "commentsEnabled": false,
+  "contacts": [],
+  "content": "A Bonfire interop test event, safe to ignore.",
+  "draft": false,
+  "endTime": "2026-12-29T20:56:54+01:00",
+  "externalParticipationUrl": null,
+  "ical:status": "CONFIRMED",
+  "id": "https://mobilizon.local/events/83904bd4-94bf-4a10-b0a1-bfa5ca46d665",
+  "inLanguage": "sc",
+  "isOnline": false,
+  "joinMode": "restricted",
+  "location": {
+    "address": {
+      "addressCountry": null,
+      "addressLocality": null,
+      "addressRegion": null,
+      "postalCode": null,
+      "streetAddress": "Grand Place, Brussels",
+      "type": "PostalAddress"
+    },
+    "id": "https://mobilizon.local/address/2598fc6a-7069-4fbe-8418-c89c501d270e",
+    "name": "Grand Place",
+    "type": "Place"
+  },
+  "maximumAttendeeCapacity": null,
+  "mediaType": "text/html",
+  "name": "Bonfire interop 180770 1797962214782315000",
+  "participantCount": 0,
+  "published": "2026-12-22T17:56:55Z",
+  "remainingAttendeeCapacity": null,
+  "repliesModerationOption": null,
+  "startTime": "2026-12-29T18:56:54+01:00",
+  "status": "CONFIRMED",
+  "summary": "December 29, 2026, 6:56:54 PM GMT+01:00 - GMT+01:00 - Grand Place",
+  "tag": [],
+  "timezone": "Europe/Paris",
+  "to": ["https://www.w3.org/ns/activitystreams#Public"],
+  "type": "Event",
+  "updated": "2026-12-22T17:56:55Z",
+  "url": "https://mobilizon.local/events/83904bd4-94bf-4a10-b0a1-bfa5ca46d665",
+  "uuid": "83904bd4-94bf-4a10-b0a1-bfa5ca46d665"
+}

@@ -303,8 +303,15 @@ if Application.compile_env(:bonfire, :env) in [:test, :dev] do
       )
     end
 
+    # how often a remote server is asked again: these are other people's instances
+    @remote_poll_every 10_000
+
+    @doc "`await/2` for a `fun` that asks a remote server: it is called every 10 seconds unless `every:` says otherwise. For what only reads our own database, use `await/2`, `await_incoming/2` or `await_pointer/2`."
+    def await_remote(fun, opts \\ []),
+      do: await(fun, Keyword.put_new(opts, :every, @remote_poll_every))
+
     @doc """
-    Calls `fun` until it gives something other than `nil`, `false` or `[]`, and gives that; or `nil` once `seconds:` (default 60) have passed. `every:` is the ms between calls (default 5000).
+    Calls `fun` until it gives something other than `nil`, `false` or `[]`, and gives that; or `nil` once `seconds:` (default 60) have passed. `every:` is the ms between calls (default 5000). To poll a remote server, use `await_remote/2`.
 
         Interop.await(fn -> reply_in_context?(api, status_id, reply_ap_id) end, seconds: 600)
     """

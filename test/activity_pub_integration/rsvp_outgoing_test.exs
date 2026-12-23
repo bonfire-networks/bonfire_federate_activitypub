@@ -57,11 +57,17 @@ if Bonfire.Common.Extend.extension_enabled?(:bonfire_gatherings) do
         |> Jason.decode!()
         |> Map.put("id", "https://#{host}/federation/m/#{Needle.UID.generate()}")
         |> Map.put("attributedTo", @actor)
+        # the capture's own dates have passed, and an ended event takes no answers
+        |> Map.put("startTime", from_now(3600))
+        |> Map.put("endTime", from_now(7200))
         |> Map.merge(extra)
 
       {:ok, %Event{} = event} = receive_s2s(data)
       event
     end
+
+    defp from_now(seconds),
+      do: DateTime.utc_now() |> DateTime.add(seconds, :second) |> DateTime.to_iso8601()
 
     # the Friendica capture: an Event inside an `Invite`, as the host sends it
     defp invited_event! do
@@ -252,6 +258,75 @@ if Bonfire.Common.Extend.extension_enabled?(:bonfire_gatherings) do
       end
     end
 
+    describe "an event from a host whose software is not cached" do
+      # a host no test has asked about yet, so nothing is cached for it
+      defp unknown_host do
+        host = "software-#{Needle.UID.generate()}.local"
+        on_exit(fn -> ActivityPub.Instances.delete_host_cache(host, :software) end)
+        host
+      end
+
+      # answers for this host's nodeinfo as `software`, and tells the test each time it is asked
+      defp nodeinfo!(host, software) do
+        test_pid = self()
+        index = "https://#{host}/.well-known/nodeinfo"
+        document = "https://#{host}/nodeinfo/2.0"
+
+        Tesla.Mock.mock(fn
+          %{method: :get, url: ^index} ->
+            send(test_pid, {:nodeinfo_asked, host})
+
+            json(%{
+              "links" => [
+                %{"rel" => "http://nodeinfo.diaspora.software/ns/schema/2.0", "href" => document}
+              ]
+            })
+
+          %{method: :get, url: ^document} ->
+            json(%{"version" => "2.0", "software" => %{"name" => software, "version" => "1"}})
+
+          env ->
+            apply(ActivityPub.Test.HttpRequestMock, :request, [env])
+        end)
+      end
+
+      test "going asks the host what it runs, and sends a Friendica an Accept", %{
+        me: me,
+        me_actor: me_actor
+      } do
+        host = unknown_host()
+        event = remote_event!(host)
+        nodeinfo!(host, "friendica")
+
+        answer!(me, event, :going)
+
+        assert ["Accept"] = types(sent(me_actor))
+        assert_received {:nodeinfo_asked, ^host}
+      end
+
+      test "going sends a Mobilizon a Join", %{me: me, me_actor: me_actor} do
+        host = unknown_host()
+        event = remote_event!(host)
+        nodeinfo!(host, "mobilizon")
+
+        answer!(me, event, :going)
+
+        assert ["Join"] = types(sent(me_actor))
+      end
+
+      test "a host already cached is not asked again", %{me: me, me_actor: me_actor} do
+        host = unknown_host()
+        software!(host, "friendica")
+        event = remote_event!(host)
+        nodeinfo!(host, "mobilizon")
+
+        answer!(me, event, :going)
+
+        assert ["Accept"] = types(sent(me_actor))
+        refute_received {:nodeinfo_asked, ^host}
+      end
+    end
+
     describe "an accept-dialect event" do
       test "going sends an Accept of the event to a Friendica host, to the organiser alone", %{
         me: me,
@@ -329,6 +404,148 @@ if Bonfire.Common.Extend.extension_enabled?(:bonfire_gatherings) do
 
         assert object_of(reject) == event_id
         assert undo.data["to"] == ["https://friendica.local/profile/helpers"]
+      end
+    end
+
+    # an event inside an answer carries its organiser as `attributedTo`, so a host that checks it against the signer distrusts the delivery and asks for the answer again by id (Friendica)
+    describe "what a delivered answer names" do
+      # the `object` of the JSON delivered for an activity
+      defp delivered_object(me_actor, activity) do
+        assert [{_, %{"object" => object}} | _] = published(me_actor, activity)
+        object
+      end
+
+      test "an Accept, TentativeAccept or Reject of an event is delivered naming it by its id alone",
+           %{me: me, me_actor: me_actor} do
+        for {answer, type} <- [
+              going: "Accept",
+              interested: "TentativeAccept",
+              not_going: "Reject"
+            ] do
+          {event, event_id} = invited_event!()
+          software!("friendica.local", "friendica")
+
+          answer!(me, event, answer)
+
+          assert %{data: %{"type" => ^type}} = activity = List.last(sent(me_actor))
+          assert delivered_object(me_actor, activity) == event_id, "for a #{type}"
+        end
+
+        software!("bonfire-host.local", "bonfire")
+        event = remote_event!("bonfire-host.local")
+
+        answer!(me, event, :interested)
+
+        assert %{data: %{"type" => "TentativeAccept"}} = tentative = List.last(sent(me_actor))
+        assert delivered_object(me_actor, tentative) == ap_id_of(event)
+      end
+
+      test "an answer to an Invite still names the Invite", %{me: me, me_actor: me_actor} do
+        for answer <- [:going, :interested, :not_going] do
+          event = remote_event!()
+          invite_id = invite_me!(ap_id_of(event), me_actor)
+
+          answer!(me, event, answer)
+
+          object = delivered_object(me_actor, List.last(sent(me_actor)))
+          assert ActivityPub.Object.get_ap_id(object) == invite_id, "for #{answer}"
+        end
+      end
+
+      test "an Accept of a Follow and a Create still hold their object", %{
+        me: me,
+        me_actor: me_actor
+      } do
+        follow!(@follower, me_actor)
+
+        assert %{data: %{"type" => "Accept"}} = accept = List.last(sent(me_actor))
+        assert %{"type" => "Follow"} = delivered_object(me_actor, accept)
+
+        event = local_event!(me, boundary: "public", membership: "open")
+
+        assert %{data: %{"type" => "Create"}} =
+                 create = ActivityPub.Object.get_activity_for_object_ap_id(ap_id_of(event))
+
+        assert %{"type" => "Event"} = delivered_object(me_actor, create)
+      end
+    end
+
+    describe "an event to ask to attend" do
+      defp join_verb, do: Bonfire.Boundaries.Verbs.get_id!(:join)
+
+      test "going asks to attend: requested, no answer recorded, and a Join to the organiser alone",
+           %{me: me, me_actor: me_actor} do
+        event = remote_event!("events.local", %{"joinMode" => "restricted"})
+        refute Bonfire.Boundaries.can?(me, :join, event)
+
+        assert {:ok, :requested} = RSVPs.answer(me, event, :going)
+
+        assert Bonfire.Social.Requests.requested?(me, join_verb(), event)
+        assert nil == RSVPs.my_answer(me, event)
+
+        assert [%{data: %{"type" => "Join", "to" => [@actor]} = data} = join] = sent(me_actor)
+        assert object_of(join) == ap_id_of(event)
+        refute Map.has_key?(data, "cc")
+
+        # asking again is the same one request
+        assert {:ok, :requested} = RSVPs.answer(me, event, :going)
+        assert ["Join"] = types(sent(me_actor))
+      end
+
+      test "not going while waiting takes the request back, and withdraws the Join", %{
+        me: me,
+        me_actor: me_actor
+      } do
+        event = remote_event!("events.local", %{"joinMode" => "restricted"})
+        assert {:ok, :requested} = RSVPs.answer(me, event, :going)
+        assert [%{data: %{"id" => join_id}}] = sent(me_actor)
+
+        answer!(me, event, :not_going)
+
+        refute Bonfire.Social.Requests.requested?(me, join_verb(), event)
+        assert :not_going = RSVPs.my_answer(me, event)
+        assert [%{data: %{"type" => "Undo", "to" => [@actor]}} = undo] = sent(me_actor)
+        assert object_of(undo) == join_id
+      end
+
+      test "interested while waiting takes the request back too, with a Leave on a Mobilizon host",
+           %{me: me, me_actor: me_actor} do
+        software!("mobilizon-host.local", "mobilizon")
+        event = remote_event!("mobilizon-host.local", %{"joinMode" => "restricted"})
+        assert {:ok, :requested} = RSVPs.answer(me, event, :going)
+
+        answer!(me, event, :interested)
+
+        refute Bonfire.Social.Requests.requested?(me, join_verb(), event)
+        assert ["Leave"] = types(sent(me_actor))
+      end
+
+      test "withdrawing the request records no answer, and it can be asked again", %{
+        me: me,
+        me_actor: me_actor
+      } do
+        event = remote_event!("events.local", %{"joinMode" => "restricted"})
+        assert {:ok, :requested} = RSVPs.answer(me, event, :going)
+
+        assert {:ok, :withdrawn} = RSVPs.withdraw_request(me, event)
+
+        refute Bonfire.Social.Requests.requested?(me, join_verb(), event)
+        assert nil == RSVPs.my_answer(me, event)
+        assert ["Undo"] = types(sent(me_actor))
+        assert {:ok, nil} = RSVPs.withdraw_request(me, event)
+
+        assert {:ok, :requested} = RSVPs.answer(me, event, :going)
+        assert ["Undo", "Join"] = types(sent(me_actor))
+      end
+
+      test "an invite-only event is not asked, whatever a public event lets people request", %{
+        me: me,
+        me_actor: me_actor
+      } do
+        event = remote_event!("events.local", %{"joinMode" => "invite"})
+
+        assert {:error, _} = RSVPs.answer(me, event, :going)
+        assert [] = sent(me_actor)
       end
     end
 
@@ -530,6 +747,186 @@ if Bonfire.Common.Extend.extension_enabled?(:bonfire_gatherings) do
 
         assert [_one] = invites(me_actor)
       end
+
+      test "to an event that was never federated, read bare from the database, still sends the Invite",
+           %{me: me, me_actor: me_actor, invitee: invitee} do
+        created = local_event!(me, boundary: "mentions", membership: "invite_only")
+        event = Repo.get!(Event, created.id)
+
+        assert {:error, _} = ActivityPub.Object.get_cached(pointer: event.id),
+               "control: the event has no AP object before it is invited to"
+
+        assert {:ok, _} = RSVPs.invite(me, invitee, event)
+
+        assert [%{data: %{"to" => [@actor]}} = invite] = invites(me_actor)
+
+        assert_enqueued(
+          worker: ActivityPub.Federator.Workers.PublisherWorker,
+          args: %{"op" => "publish", "activity_id" => invite.id, "repo" => repo()}
+        )
+      end
+
+      test "to an ended event sends nothing", %{me: me, me_actor: me_actor, invitee: invitee} do
+        event =
+          local_event!(me,
+            boundary: "public",
+            membership: "open",
+            event_attrs: %{
+              post_content: %{name: "A past gathering"},
+              time_span: %{
+                has_beginning: DateTime.add(DateTime.utc_now(), -7200, :second),
+                has_end: DateTime.add(DateTime.utc_now(), -3600, :second)
+              }
+            }
+          )
+
+        assert {:error, :event_ended} = RSVPs.invite(me, invitee, event)
+        assert [] == invites(me_actor)
+      end
+    end
+
+    describe "declining a request from elsewhere to attend our event" do
+      test "queues a Reject of their Join, to them alone", %{me: me, me_actor: me_actor} do
+        event = local_event!(me, boundary: "public", membership: "on_request")
+        join_id = "#{@actor}/join/#{Needle.UID.generate()}"
+
+        receive_s2s(%{
+          "@context" => "https://www.w3.org/ns/activitystreams",
+          "type" => "Join",
+          "id" => join_id,
+          "actor" => @actor,
+          "object" => ap_id_of(event),
+          "to" => [me_actor.ap_id]
+        })
+
+        {:ok, remote} =
+          Bonfire.Federate.ActivityPub.AdapterUtils.get_or_fetch_and_create_by_uri(@actor)
+
+        {:ok, request} =
+          Bonfire.Social.Requests.get(remote, join_verb(), event, skip_boundary_check: true)
+
+        assert [] = Enum.filter(sent(me_actor), &(&1.data["type"] == "Reject")),
+               "control: nothing is refused while the request waits"
+
+        assert {:ok, _} = RSVPs.decline_request(me, request)
+
+        assert [%{data: %{"to" => [@actor]} = data} = reject] =
+                 Enum.filter(sent(me_actor), &(&1.data["type"] == "Reject"))
+
+        assert object_of(reject) == join_id
+        refute @public in (List.wrap(data["to"]) ++ List.wrap(data["cc"]))
+
+        assert_enqueued(
+          worker: ActivityPub.Federator.Workers.PublisherWorker,
+          args: %{"op" => "publish", "activity_id" => reject.id, "repo" => repo()}
+        )
+      end
+    end
+
+    describe "answering an invitation from another server" do
+      # the organiser's `Invite` of our person, as it arrives
+      defp invite_me!(event_id, me_actor) do
+        invite_id = "#{event_id}/invite/#{Needle.UID.generate()}"
+
+        receive_s2s(%{
+          "@context" => "https://www.w3.org/ns/activitystreams",
+          "type" => "Invite",
+          "id" => invite_id,
+          "actor" => @actor,
+          "object" => event_id,
+          "to" => [me_actor.ap_id]
+        })
+
+        invite_id
+      end
+
+      defp invited_to!(me_actor) do
+        event = remote_event!()
+        {event, invite_me!(ap_id_of(event), me_actor)}
+      end
+
+      for {answer, type} <- [
+            going: "Accept",
+            interested: "TentativeAccept",
+            not_going: "Reject"
+          ] do
+        test "#{answer} sends a #{type} of the Invite, to the organiser alone", %{
+          me: me,
+          me_actor: me_actor
+        } do
+          {event, invite_id} = invited_to!(me_actor)
+
+          answer!(me, event, unquote(answer))
+
+          assert [%{data: %{"type" => unquote(type), "to" => [@actor]}} = sent] = sent(me_actor)
+          assert object_of(sent) == invite_id
+        end
+      end
+
+      test "leaving after accepting sends a Reject of the Invite, with no Leave or Undo", %{
+        me: me,
+        me_actor: me_actor
+      } do
+        {event, invite_id} = invited_to!(me_actor)
+        answer!(me, event, :going)
+        assert ["Accept"] = types(sent(me_actor))
+
+        answer!(me, event, :not_going)
+
+        # the Accept is only deleted here: the host gets the Reject alone
+        assert [%{data: %{"type" => "Reject"}} = reject] = sent(me_actor)
+        assert object_of(reject) == invite_id
+      end
+
+      test "going then interested sends an Undo of the Accept, then a TentativeAccept of the Invite",
+           %{me: me, me_actor: me_actor} do
+        {event, invite_id} = invited_to!(me_actor)
+        answer!(me, event, :going)
+        assert [%{data: %{"id" => accept_id}}] = sent(me_actor)
+
+        answer!(me, event, :interested)
+
+        # the Accept is deleted here once withdrawn
+        assert [%{data: %{"type" => "Undo"}} = undo, tentative] = sent(me_actor)
+        assert object_of(undo) == accept_id
+        assert tentative.data["type"] == "TentativeAccept"
+        assert object_of(tentative) == invite_id
+      end
+
+      test "names the Event to an accept-dialect host, invitation or not", %{
+        me: me,
+        me_actor: me_actor
+      } do
+        event_id = "https://friendica.local/objects/#{Needle.UID.generate()}"
+
+        "../fixtures/friendica/event-invite.json"
+        |> Path.expand(__DIR__)
+        |> File.read!()
+        |> Jason.decode!()
+        |> Map.merge(%{"id" => "#{event_id}/Invite", "to" => [me_actor.ap_id]})
+        |> put_in(["object", "id"], event_id)
+        |> receive_s2s()
+
+        software!("friendica.local", "friendica")
+        {:ok, %{pointer_id: id}} = ActivityPub.Object.get_cached(ap_id: event_id)
+
+        answer!(me, Repo.get!(Event, id), :going)
+
+        assert [%{data: %{"type" => "Accept"}} = accept] = sent(me_actor)
+        assert object_of(accept) == event_id
+      end
+
+      test "a remote event our person was not invited to is joined as before", %{
+        me: me,
+        me_actor: me_actor
+      } do
+        event = remote_event!()
+
+        answer!(me, event, :going)
+
+        assert [%{data: %{"type" => "Join"}} = join] = sent(me_actor)
+        assert object_of(join) == ap_id_of(event)
+      end
     end
 
     describe "boosting a remote event" do
@@ -542,6 +939,23 @@ if Bonfire.Common.Extend.extension_enabled?(:bonfire_gatherings) do
                  announce = Bonfire.Federate.ActivityPub.Outgoing.ap_activity!(boost)
 
         assert object_of(announce) == ap_id_of(event)
+      end
+    end
+
+    describe "a remote event that has ended" do
+      test "is not answered, and nothing is sent", %{me: me, me_actor: me_actor} do
+        event =
+          remote_event!("events.local", %{
+            "startTime" => "2020-01-01T18:00:00Z",
+            "endTime" => "2020-01-01T20:00:00Z"
+          })
+
+        for answer <- [:going, :interested, :not_going] do
+          assert {:error, :event_ended} = RSVPs.answer(me, event, answer)
+        end
+
+        assert nil == RSVPs.my_answer(me, event)
+        assert [] = sent(me_actor)
       end
     end
   end

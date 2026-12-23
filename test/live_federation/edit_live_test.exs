@@ -57,7 +57,7 @@ defmodule Bonfire.Federate.ActivityPub.LiveFederation.EditLiveTest do
       Interop.await_incoming([type: "Follow", about: author_url], seconds: wait) ||
         flunk("no Follow from #{name} reached us within #{wait}s")
 
-      assert Interop.await(
+      assert Interop.await_remote(
                fn ->
                  match?(
                    {:ok, %{"following" => true}},
@@ -81,7 +81,8 @@ defmodule Bonfire.Federate.ActivityPub.LiveFederation.EditLiveTest do
         post_ap_id = Interop.outgoing_json(post)["id"] || flunk("no AP id for the post")
 
         # control: the post itself reached the follower, so a missing edit below is the edit's
-        assert Interop.await(fn -> MastodonApi.shows_status_text?(api, post_ap_id, probe) end,
+        assert Interop.await_remote(
+                 fn -> MastodonApi.shows_status_text?(api, post_ap_id, probe) end,
                  seconds: wait
                ),
                "the post never appeared on #{name}'s home timeline within #{wait}s, which held: #{MastodonApi.timeline_dump(api)}"
@@ -94,7 +95,8 @@ defmodule Bonfire.Federate.ActivityPub.LiveFederation.EditLiveTest do
                  })
 
         edit_shown? =
-          Interop.await(fn -> MastodonApi.shows_status_text?(api, post_ap_id, edited_text) end,
+          Interop.await_remote(
+            fn -> MastodonApi.shows_status_text?(api, post_ap_id, edited_text) end,
             seconds: wait
           )
 

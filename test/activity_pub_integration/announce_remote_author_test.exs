@@ -106,6 +106,44 @@ defmodule Bonfire.Federate.ActivityPub.AnnounceRemoteAuthorTest do
     assert_boosted_by_booster_and_authored_by_author(note["id"])
   end
 
+  test "a post also attributed to someone on another server is authored by the actor on its own host alone",
+       %{served: served} do
+    note = note([@booster, @author])
+    Agent.update(served, &Map.put(&1, note["id"], note))
+
+    assert {:ok, _} =
+             Transformer.handle_incoming(
+               %{
+                 "@context" => "https://www.w3.org/ns/activitystreams",
+                 "id" => "#{@author}/activities/#{System.unique_integer([:positive])}",
+                 "type" => "Create",
+                 "actor" => @author,
+                 "to" => [@public],
+                 "object" => note
+               },
+               from_inbox: true,
+               authenticated: :http_signature,
+               signed_by: @author
+             )
+
+    assert {:ok, %{pointer_id: post_id}} = ActivityPub.Object.get_cached(ap_id: note["id"])
+    {:ok, author} = AdapterUtils.get_or_fetch_and_create_by_uri(@author)
+    {:ok, other} = AdapterUtils.get_or_fetch_and_create_by_uri(@booster)
+
+    assert %Created{creator_id: creator_id} = repo().get(Created, post_id)
+    assert creator_id == id(author)
+
+    post = Bonfire.Common.Needles.get!(post_id, skip_boundary_check: true)
+
+    assert Bonfire.Social.FeedLoader.feed_contains?(:remote, post),
+           "control: the post is in a feed"
+
+    refute Bonfire.Social.FeedLoader.feed_contains?(:user_activities, post,
+             by: other,
+             current_user: other
+           )
+  end
+
   test "the boosted post's author is its attributedTo actor, when the post is embedded in the Announce",
        %{served: served} do
     note = note(@author)

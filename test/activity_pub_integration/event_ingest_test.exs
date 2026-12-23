@@ -33,6 +33,16 @@ if Bonfire.Common.Extend.extension_enabled?(:bonfire_gatherings) do
         %{method: :get, url: "https://mocked.local/.well-known/" <> _} ->
           %Tesla.Env{status: 404, body: ""}
 
+        %{method: :get, url: "https://friendica.local/profile/mayel"} ->
+          json(Simulate.actor_json("https://friendica.local/profile/mayel", "mayel"))
+
+        %{method: :get, url: "https://friendica.local/.well-known/" <> _} ->
+          %Tesla.Env{status: 404, body: ""}
+
+        # a real server ignores the `#context` fragment, so a Friendica event's `conversation` answers with the event itself
+        %{method: :get, url: "https://friendica.local/objects/" <> _} ->
+          json(friendica_event())
+
         env ->
           apply(ActivityPub.Test.HttpRequestMock, :request, [env])
       end)
@@ -70,6 +80,13 @@ if Bonfire.Common.Extend.extension_enabled?(:bonfire_gatherings) do
 
     defp mobilizon_event do
       "../fixtures/mobilizon.org-event.json"
+      |> Path.expand(__DIR__)
+      |> File.read!()
+      |> Jason.decode!()
+    end
+
+    defp friendica_event do
+      "../fixtures/friendica/event.json"
       |> Path.expand(__DIR__)
       |> File.read!()
       |> Jason.decode!()
@@ -154,6 +171,25 @@ if Bonfire.Common.Extend.extension_enabled?(:bonfire_gatherings) do
       |> Enum.map(&Bonfire.Common.Needles.get!(&1.id, skip_boundary_check: true))
       |> Enum.filter(&match?(%Bonfire.Classify.Category{}, &1))
       |> Repo.maybe_preload([:profile, :character, :created])
+    end
+
+    describe "an Event fetched by its URL" do
+      test "becomes a native event when its thread context answers with the event itself (Friendica)" do
+        data = friendica_event()
+
+        fetched =
+          Oban.Testing.with_testing_mode(:inline, fn ->
+            ActivityPub.Federator.Fetcher.fetch_object_from_id(data["id"])
+          end)
+
+        # the Event itself, not the virtual `Create` it is stored in, whose id finds nothing local
+        assert {:ok, %{data: %{"type" => "Event", "id" => fetched_id}}} = fetched
+        assert fetched_id == data["id"]
+
+        assert {:ok, %{pointer_id: pointer_id}} = ActivityPub.Object.get_cached(ap_id: fetched_id)
+        assert is_binary(pointer_id)
+        assert native_event!(pointer_id).post_content.name == data["name"]
+      end
     end
 
     describe "an Event received server to server" do
@@ -573,7 +609,53 @@ if Bonfire.Common.Extend.extension_enabled?(:bonfire_gatherings) do
         |> Map.put("attributedTo", @actor)
       end
 
+      test "a Gancio event with a VirtualLocation listed before its Place keeps both" do
+        data =
+          "../fixtures/gancio/event-virtual-and-place.json"
+          |> Path.expand(__DIR__)
+          |> File.read!()
+          |> Jason.decode!()
+          |> Map.put("id", "https://demo.gancio.local/federation/m/#{Needle.UID.generate()}")
+          |> Map.put("attributedTo", @actor)
+
+        assert {:ok, %Event{id: id}} = receive_s2s(data)
+
+        assert %{name: "Grand Place"} = native_event!(id).primary_geolocation.geolocation
+
+        assert %{info: %{"online_address" => "https://example.com/bonfire-interop"}} =
+                 event_info(id)
+      end
+
+      test "a Mobilizon event's Website link is its online address when it has no onlineAddress" do
+        data =
+          "../fixtures/mobilizon/event-website-link.json"
+          |> Path.expand(__DIR__)
+          |> File.read!()
+          |> Jason.decode!()
+          |> Map.put("id", "https://mobilizon.local/events/#{Needle.UID.generate()}")
+          |> Map.merge(%{"actor" => @actor, "attributedTo" => @actor})
+
+        assert {:ok, %Event{id: id}} = receive_s2s(data)
+
+        assert %{info: %{"online_address" => "https://example.com/bonfire-interop"}} =
+                 event_info(id)
+      end
+
       defp may?(user, verb, %Event{} = event), do: Bonfire.Boundaries.can?(user, verb, event)
+
+      test "a remote event lets no local viewer invite, open or invite-only" do
+        user = fake_user!()
+
+        assert {:ok, %Event{} = open} =
+                 mobilizon_event_with(%{"joinMode" => "free"}) |> receive_s2s()
+
+        refute may?(user, :invite, open)
+
+        assert {:ok, %Event{} = invite_only} =
+                 mobilizon_event_with(%{"joinMode" => "invite"}) |> receive_s2s()
+
+        refute may?(user, :invite, invite_only)
+      end
 
       test "an event with no joinMode, or a free one, may be joined by a local user" do
         user = fake_user!()
@@ -609,6 +691,38 @@ if Bonfire.Common.Extend.extension_enabled?(:bonfire_gatherings) do
 
         assert may?(user, :request, event)
         refute may?(user, :join, event)
+      end
+
+      # the public boundary of a remote event carries the grant to ask, which invite only takes away
+      test "a joinMode of external or invite is invite only, and takes no request either" do
+        user = fake_user!()
+
+        assert {:ok, %Event{} = restricted} =
+                 mobilizon_event_with(%{"joinMode" => "restricted"}) |> receive_s2s()
+
+        assert may?(user, :request, restricted), "control: a restricted one can be asked"
+
+        for mode <- ["external", "invite"] do
+          assert {:ok, %Event{} = event} =
+                   mobilizon_event_with(%{"joinMode" => mode}) |> receive_s2s()
+
+          assert Bonfire.Boundaries.Presets.membership_slug(event) == "invite_only",
+                 "for #{mode}"
+
+          refute may?(user, :request, event), "for #{mode}"
+        end
+      end
+
+      # an event with no membership would read as ask to attend, from the grant its public boundary carries
+      test "a remote event saying nothing of who may attend is open, never without a membership" do
+        for data <- [
+              gancio_event(),
+              Map.put(gancio_event(), "interactionPolicy", %{}),
+              Map.put(gancio_event(), "interactionPolicy", %{"canAttend" => %{}})
+            ] do
+          assert {:ok, %Event{} = event} = receive_s2s(data)
+          assert Bonfire.Boundaries.Presets.membership_slug(event) == "open"
+        end
       end
 
       test "an interactionPolicy.canAttend with automaticApproval takes a join, with manualApproval alone a request" do

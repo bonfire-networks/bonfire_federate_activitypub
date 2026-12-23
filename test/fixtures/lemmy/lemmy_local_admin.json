@@ -1,0 +1,31 @@
+{
+  "@context": [
+    "https://join-lemmy.org/context.json",
+    "https://www.w3.org/ns/activitystreams"
+  ],
+  "type": "Person",
+  "id": "https://lemmy.local/u/Demigodrick",
+  "preferredUsername": "Demigodrick",
+  "inbox": "https://lemmy.local/u/Demigodrick/inbox",
+  "outbox": "https://lemmy.local/u/Demigodrick/outbox",
+  "publicKey": {
+    "id": "https://lemmy.local/u/Demigodrick#main-key",
+    "owner": "https://lemmy.local/u/Demigodrick",
+    "publicKeyPem": "-----BEGIN PUBLIC KEY-----\nMIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAzmLRGecDM6qRCJcZ/lnT\no4f2sM/J/sKb9RxEUCFv2mwSxA0IjhYJrbrHgyXodbW9xJuJ3QhV3vKRj6Ds40Vq\n6MQ6ATdlVxEm7IWDfBP3HEdQz8MlVcgAronn50fNEfig1nHA6u/ltQa2xhUKZzV2\nuM+lr+ZAUNdTLLVpCjn7YKh9RtH/qBLERYWQw+vRnZKAO2J60/BAvhMPQQqANpaF\nx/+1IDpGwn6hVAcubfuN/mXx2Oow8xJ6AaMgAws6gsG5lAS3JManj6ZstYi7/cq0\nIzssRHV8eAQoKtKkpYPGYwinDtU6ZzmrQ96AvZXy4AEVsCEOGtbhdMTnIDgWpvvn\nMQIDAQAB\n-----END PUBLIC KEY-----\n"
+  },
+  "name": "Demigodrick",
+  "summary": "<p>Lemmy.local owner &amp; admin<br />\nContact me via <code>hello@lemmy.local</code></p>\n<hr />\n<ul>\n<li>Elsewhere:\n<a href=\"https://me.lemmy.local/@demigodrick\" rel=\"nofollow\">me.lemmy.local</a> - See my accounts across the internet</li>\n</ul>\n",
+  "source": {
+    "content": "Lemmy.local owner & admin\\\nContact me via `hello@lemmy.local`\n\n---\n- Elsewhere:\n[me.lemmy.local](https://me.lemmy.local/@demigodrick) - See my accounts across the internet",
+    "mediaType": "text/markdown"
+  },
+  "icon": {
+    "type": "Image",
+    "url": "https://lemmy.local/pictrs/image/2da3c5e0-3a18-464c-bcce-0fbe17a12cc5.webp"
+  },
+  "matrixUserId": "@demigodrick:matrix.lemmy.local",
+  "endpoints": {
+    "sharedInbox": "https://lemmy.local/inbox"
+  },
+  "published": "2023-06-10T11:15:30.892092Z"
+}
