@@ -72,7 +72,7 @@ defmodule Bonfire.Federate.ActivityPub.RemoteGroupBellTest do
     conn
     |> visit(Bonfire.Common.URIs.path(group))
     |> wait_async()
-    |> click_button("[data-role=bell_button] button", "Notify me about new posts")
+    |> click_button("[data-role=bell_button] button", "Notify me")
     |> assert_has("[data-role=bell_button]", text: "Stop notifying me")
 
     assert Bonfire.Notify.Bells.enabled?(user, group)
