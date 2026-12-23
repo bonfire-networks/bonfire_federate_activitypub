@@ -761,7 +761,9 @@ defmodule Bonfire.Federate.ActivityPub.Incoming do
     if existing_id && !e(activity, :local, false) do
       link_ap_object(object, existing_id,
         activity: activity,
-        previous_pointer_id: e(object, :pointer_id, nil)
+        previous_pointer_id: e(object, :pointer_id, nil),
+        # another row may already have this pointer
+        held?: true
       )
     end
 
@@ -1062,8 +1064,11 @@ defmodule Bonfire.Federate.ActivityPub.Incoming do
             Types.uid(pointable_object_id)
             |> debug("uiid")
 
+      # the activity's row takes the pointer of what it made (a like, a follow, …), unless a row holds it already: what was returned may be the post or group it acts on, which keeps it on its own row, or a like or follow made by the same activity sent before. Costs one lookup by pointer
       if id && !is_in(e(activity, :data, "type", nil), ["Update", "Delete"]) do
-        with activity_id when not is_nil(activity_id) <- Enums.id(activity) do
+        with activity_id when not is_nil(activity_id) <- Enums.id(activity),
+             # uncached, as a miss is the usual answer and `get_cached/1` would log and remember it
+             {:error, :not_found} <- ActivityPub.Object.get_uncached(pointer: id) do
           ActivityPub.Object.update_existing(activity_id, %{pointer_id: id})
         end
       end
@@ -1283,6 +1288,8 @@ defmodule Bonfire.Federate.ActivityPub.Incoming do
   Called from two places on purpose, and it is the same work either way. `Bonfire.Social.Acts.Federate` calls it INSIDE the creation epic, so later acts in that epic can resolve the object and federate it: that is what lets a group relay a post it has just accepted, and a remote post mentioning a local category be boosted into it. `receive_object/…` calls it afterwards for everything that never runs an epic (media, unrecognised activities), where it is the only link there is.
 
   The second call in an ingest costs a map lookup rather than two writes: both happen in the same process, so what has already been linked is remembered there.
+
+  Limitations: the pointer goes on the object's `ap_object` row, found by its struct id, else by its AP id (a cached lookup); the activity's row (`opts[:activity]`) gets it only when the object has no row. Only for an object we already held (`opts[:held?]`) does it check whether another row has `pointer_id`: the object's row takes it from its own `Create`'s row, and from no other. Otherwise the unique index refuses a second row, and the failed update is logged, not returned.
   """
   def link_ap_object(object, pointer_id, opts \\ [])
 
@@ -1313,12 +1320,7 @@ defmodule Bonfire.Federate.ActivityPub.Incoming do
         end
 
         # attach the local pointer to the AP object (for both local C2S and remote)
-        maybe_set_pointer_on_ap_object(
-          object,
-          opts[:activity],
-          pointer_id,
-          opts[:previous_pointer_id]
-        )
+        maybe_set_pointer_on_ap_object(object, opts[:activity], pointer_id, opts)
 
         Process.put(marker, pointer_id)
     end
@@ -1357,17 +1359,72 @@ defmodule Bonfire.Federate.ActivityPub.Incoming do
     end
   end
 
-  defp maybe_set_pointer_on_ap_object(object, activity, pointer_id, previous_pointer_id) do
-    object_id = id(object) || id(activity)
+  # The pointer goes on the object's own row. An object given as bare data, with no row id (eg. a `Create` handed over again with its object embedded, see `Transformer.handle_incoming/2`), has its row found by its AP id: the activity's row must not take the pointer of an object that has a row, as only one row can hold it
+  defp maybe_set_pointer_on_ap_object(object, activity, pointer_id, opts) do
+    row = if !id(object), do: object_row(object)
+    own_row_id = id(object) || id(row)
+    object_id = own_row_id || id(activity)
+    previous_pointer_id = opts[:previous_pointer_id] || e(row, :pointer_id, nil)
 
     if object_id &&
          (is_nil(previous_pointer_id) or
-            previous_pointer_id != pointer_id),
-       do:
-         ActivityPub.Object.update_existing(object_id, %{
-           pointer_id: pointer_id
-         })
-         |> debug("pointer_id update")
+            previous_pointer_id != pointer_id) do
+      # uncached, as a miss is a usual answer and `get_cached/1` would log and remember it
+      case opts[:held?] && ActivityPub.Object.get_uncached(pointer: pointer_id) do
+        {:ok, %{id: holder_id} = holder} when holder_id != object_id ->
+          if own_row_id && create_of?(holder, object),
+            do: move_pointer(holder, own_row_id, pointer_id),
+            else:
+              warn(
+                holder_id,
+                "another AP object holds pointer #{pointer_id}, so it is left there"
+              )
+
+        _ ->
+          ActivityPub.Object.update_existing(object_id, %{
+            pointer_id: pointer_id
+          })
+          |> debug("pointer_id update")
+      end
+    end
+  end
+
+  # whether this row is the `Create` of this very object, which holds its pointer while the object has no row
+  defp create_of?(%{data: %{"type" => "Create", "object" => created}}, object) do
+    ap_id = ActivityPub.Object.get_ap_id(object)
+    is_binary(ap_id) and ActivityPub.Object.get_ap_id(created) == ap_id
+  end
+
+  defp create_of?(_holder, _object), do: false
+
+  # both updates or neither, so the pointer is never lost
+  defp move_pointer(holder, row_id, pointer_id) do
+    repo().transact_with(fn ->
+      with {:ok, cleared} <-
+             ActivityPub.Object.do_update_existing(holder, %{pointer_id: nil}),
+           {:ok, linked} <-
+             ActivityPub.Object.update_existing(row_id, %{pointer_id: pointer_id}) do
+        {:ok, {cleared, linked}}
+      end
+    end)
+    |> case do
+      {:ok, _} = moved ->
+        moved
+
+      e ->
+        # the cache may have been refreshed with what was then rolled back
+        ActivityPub.Object.invalidate_cache(holder)
+        error(e, "could not move the pointer to the object's row")
+    end
+  end
+
+  defp object_row(object) do
+    with ap_id when is_binary(ap_id) <- e(object, :data, "id", nil),
+         {:ok, row} <- ActivityPub.Object.get_cached(ap_id: ap_id) do
+      row
+    else
+      _ -> nil
+    end
   end
 
   def no_federation_module_match(error, attrs \\ nil) do

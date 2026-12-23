@@ -623,6 +623,43 @@ defmodule Bonfire.Federate.ActivityPub.GroupOutgoingTest do
       assert group_ap_id(group) in List.wrap(undo["cc"])
     end
 
+    test "another moderator unbanning sends their Undo of the ban", %{
+      moderator: moderator,
+      group: group,
+      person: person,
+      sent: sent
+    } do
+      second = fake_user!()
+      {:ok, _} = Bonfire.Classify.Categories.join_and_follow_group(second, group)
+      assert {:ok, _} = Bonfire.Classify.Categories.add_moderator(moderator, group, second)
+      {:ok, %{ap_id: second_ap_id}} = ActivityPub.Actor.get_cached(pointer: second)
+
+      assert {:ok, _} =
+               Bonfire.Boundaries.Blocks.block(person, :silence,
+                 current_user: moderator,
+                 on_behalf_of: group,
+                 also_unfollow_and_notify: true
+               )
+
+      assert [%{data: %{"id" => block_id}}] = sent.("Block")
+
+      assert {:ok, _} =
+               Bonfire.Boundaries.Blocks.unblock(person, :silence,
+                 current_user: second,
+                 on_behalf_of: group
+               )
+
+      refute Bonfire.Boundaries.Blocks.is_blocked?(person, :silence, current_user: group),
+             "control: the ban is lifted here"
+
+      assert [_] =
+               Bonfire.Common.Repo.all(ActivityPub.Object)
+               |> Enum.filter(
+                 &(&1.data["type"] == "Undo" and &1.data["actor"] == second_ap_id and
+                     e(&1.data, "object", "id", nil) == block_id)
+               )
+    end
+
     # what the group's own boundaries say about federating still decides it: a group that doesn't federate sends no ban either
     test "a group that doesn't federate sends nothing", %{
       moderator: moderator,
@@ -1165,6 +1202,76 @@ defmodule Bonfire.Federate.ActivityPub.GroupOutgoingTest do
       assert ban.data["target"] == group_ap_id(group), "control: it is the group's ban"
 
       refute Enum.any?(inboxes(moderator_actor, ban), &(&1 in their_inboxes))
+    end
+
+    # the moderator's `Block`s of one person: the group's ban (with a `target`) and their own, each lifted without the other
+    defp ban_and_own_block(moderator_actor) do
+      {[ban], [own]} =
+        moderator_actor |> sent_by("Block") |> Enum.split_with(&is_binary(&1.data["target"]))
+
+      {ban.data["id"], own.data["id"]}
+    end
+
+    defp undone_by(moderator_actor),
+      do: moderator_actor |> sent_by("Undo") |> Enum.map(&e(&1.data, "object", "id", nil))
+
+    test "lifting a ban undoes the ban, not the moderator's own later block of the person", %{
+      moderator: moderator,
+      moderator_actor: moderator_actor,
+      group: group
+    } do
+      person = remote_follower()
+
+      assert {:ok, _} =
+               Bonfire.Boundaries.Blocks.block(person, :silence,
+                 current_user: moderator,
+                 on_behalf_of: group,
+                 also_unfollow_and_notify: true
+               )
+
+      assert {:ok, _} =
+               Bonfire.Boundaries.Blocks.block(person, :ghost,
+                 current_user: moderator,
+                 also_unfollow_and_notify: true
+               )
+
+      {ban_id, _own_id} = ban_and_own_block(moderator_actor)
+
+      assert {:ok, _} =
+               Bonfire.Boundaries.Blocks.unblock(person, :silence,
+                 current_user: moderator,
+                 on_behalf_of: group
+               )
+
+      assert undone_by(moderator_actor) == [ban_id]
+    end
+
+    test "lifting the moderator's own block of the person does not undo a later ban", %{
+      moderator: moderator,
+      moderator_actor: moderator_actor,
+      group: group
+    } do
+      person = remote_follower()
+
+      assert {:ok, _} =
+               Bonfire.Boundaries.Blocks.block(person, :ghost,
+                 current_user: moderator,
+                 also_unfollow_and_notify: true
+               )
+
+      assert {:ok, _} =
+               Bonfire.Boundaries.Blocks.block(person, :silence,
+                 current_user: moderator,
+                 on_behalf_of: group,
+                 also_unfollow_and_notify: true
+               )
+
+      {_ban_id, own_id} = ban_and_own_block(moderator_actor)
+
+      assert {:ok, _} =
+               Bonfire.Boundaries.Blocks.unblock(person, :ghost, current_user: moderator)
+
+      assert undone_by(moderator_actor) == [own_id]
     end
 
     # A removal is addressed to Public so the group can relay it, but, as a ban, it is not for the moderator's own followers, who would get the reason too

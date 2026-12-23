@@ -46,6 +46,7 @@ defmodule Bonfire.Federate.ActivityPub.Boundaries.ActorBlockFeedsTest do
     )
 
     recipient = fake_user!(@local_actor)
+
     assert {:cancel, {:rejected, _}} =
              receive_remote_activity_to([recipient, ActivityPub.Config.public_uri()])
 
