@@ -90,7 +90,8 @@ defmodule Bonfire.Federate.ActivityPub.Incoming do
     )
 
     case fetch_final_object(target_id,
-           return_tombstones: e(activity.data, "type", nil) == "Delete"
+           return_tombstones: e(activity.data, "type", nil) == "Delete",
+           addressed_to: delivered_to(activity)
          ) do
       {:ok, target} ->
         debug(target, "fetched target")
@@ -299,7 +300,8 @@ defmodule Bonfire.Federate.ActivityPub.Incoming do
 
       # info(activity, "activity")
       case fetch_final_object(object_id,
-             return_tombstones: is_deleted?
+             return_tombstones: is_deleted?,
+             addressed_to: delivered_to(activity)
            ) do
         {:ok, object} ->
           debug(object, "fetched object")
@@ -331,7 +333,8 @@ defmodule Bonfire.Federate.ActivityPub.Incoming do
     for object_id <- object_ids do
       with {:ok, o} <-
              fetch_final_object(object_id,
-               return_tombstones: e(activity.data, "type", nil) == "Delete"
+               return_tombstones: e(activity.data, "type", nil) == "Delete",
+               addressed_to: delivered_to(activity)
              ) do
         o
       end
@@ -636,6 +639,11 @@ defmodule Bonfire.Federate.ActivityPub.Incoming do
     end
   end
 
+  # Whom the activity is for: as its delivery said (which knows whose inbox it came to), else as its addressing says
+  defp delivered_to(activity),
+    do: e(activity, :delivered_to, nil) || ActivityPub.Utils.delivered_to(activity.data)
+
+  # `addressed_to:` (the local actors the activity is for) has the fetch signed as one of them, so its origin serves what it shows that actor
   defp fetch_final_object(object_id, opts) do
     case ActivityPub.Federator.Fetcher.get_cached_or_fetch_object(
            object_id,
