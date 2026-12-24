@@ -239,6 +239,9 @@ defmodule Bonfire.Federate.ActivityPub.RemoteModerationApplyNowUITest do
 
   # from a reported post on the group's moderation page, whose dialog to limit or block its author is given the group as scope
   describe "banning from the group" do
+    if !Bonfire.Common.Extend.extension_enabled?(:bonfire_ui_groups),
+      do: @describetag(skip: "opens a group's moderation page, which needs `bonfire_ui_groups`")
+
     setup %{post: post} do
       Process.put([:bonfire, :default_pagination_limit], 10)
 

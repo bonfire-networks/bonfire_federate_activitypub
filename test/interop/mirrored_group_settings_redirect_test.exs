@@ -53,6 +53,9 @@ defmodule Bonfire.Federate.ActivityPub.MirroredGroupSettingsRedirectTest do
     {:ok, group: group, me: me, conn: conn(user: me, account: account)}
   end
 
+  if !Bonfire.Common.Extend.extension_enabled?(:bonfire_ui_groups),
+    do: @tag(skip: "opens a group's settings, which need `bonfire_ui_groups`")
+
   test "a mirror's settings land on its Moderation page", %{conn: conn, group: group} do
     for tab <- ["", "/boundaries", "/moderators"] do
       conn
@@ -63,6 +66,9 @@ defmodule Bonfire.Federate.ActivityPub.MirroredGroupSettingsRedirectTest do
   end
 
   # The instance's admins have authority over the groups it hosts, and a mirror's settings are not changed here: an admin who doesn't moderate the mirror is sent where its moderators are
+  if !Bonfire.Common.Extend.extension_enabled?(:bonfire_ui_groups),
+    do: @tag(skip: "opens a group's settings, which need `bonfire_ui_groups`")
+
   test "an instance admin who doesn't moderate the mirror lands on its Moderation page too", %{
     group: group
   } do
@@ -82,7 +88,7 @@ defmodule Bonfire.Federate.ActivityPub.MirroredGroupSettingsRedirectTest do
     end
   end
 
-  test "a mirror's Moderation page shows a join request, but approving it is left to the group",
+  test "a moderator of the mirror is shown a join request, but approving it is left to the group",
        %{
          conn: conn,
          group: group,
@@ -92,8 +98,13 @@ defmodule Bonfire.Federate.ActivityPub.MirroredGroupSettingsRedirectTest do
     assert {:ok, %{requested: true}} = Categories.join_and_follow_group(requester, group)
     request = "article[id*='#{join_request_id!(requester, group, me)}']"
 
-    # both places a moderator decides on it
-    for page <- [Bonfire.Common.URIs.path(group) <> "/settings/moderation", "/notifications"] do
+    # both places a moderator decides on it: their notifications in every flavour, and the group's Moderation page where there is one
+    moderation_pages =
+      if Bonfire.Common.Extend.extension_enabled?(:bonfire_ui_groups),
+        do: [Bonfire.Common.URIs.path(group) <> "/settings/moderation"],
+        else: []
+
+    for page <- ["/notifications" | moderation_pages] do
       conn
       |> visit(page)
       |> wait_async()
@@ -119,6 +130,9 @@ defmodule Bonfire.Federate.ActivityPub.MirroredGroupSettingsRedirectTest do
 
     id(request)
   end
+
+  if !Bonfire.Common.Extend.extension_enabled?(:bonfire_ui_groups),
+    do: @tag(skip: "opens a group's settings, which need `bonfire_ui_groups`")
 
   test "control: a local group keeps its settings, and its moderators approve join requests here" do
     account = fake_account!()

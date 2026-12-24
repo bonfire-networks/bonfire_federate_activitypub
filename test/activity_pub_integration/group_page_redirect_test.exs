@@ -29,9 +29,15 @@ defmodule Bonfire.Federate.ActivityPub.GroupPageRedirectTest do
     assert redirect_of("/&#{group.character.username}") == actor_id
   end
 
+  if !Bonfire.Common.Extend.extension_enabled?(:bonfire_ui_groups),
+    do: @tag(skip: "opens `/group/`, which needs `bonfire_ui_groups`")
+
   test "a group's page by its id goes to its actor", %{group: group, actor_id: actor_id} do
     assert redirect_of("/group/#{group.id}") == actor_id
   end
+
+  if !Bonfire.Common.Extend.extension_enabled?(:bonfire_ui_groups),
+    do: @tag(skip: "opens a topic in its group's page, which needs `bonfire_ui_groups`")
 
   test "a topic's page inside its group goes to the topic, not the group", %{
     owner: owner,
@@ -91,6 +97,9 @@ defmodule Bonfire.Federate.ActivityPub.GroupPageRedirectTest do
 
     refute redirected_to(conn) == actor_id
   end
+
+  if !Bonfire.Common.Extend.extension_enabled?(:bonfire_ui_groups),
+    do: @tag(skip: "opens `/group/`, which needs `bonfire_ui_groups`")
 
   test "a mirrored group's page goes to its id on its own server", %{group: group} do
     assert {:ok, _} =

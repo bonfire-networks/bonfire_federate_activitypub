@@ -62,7 +62,10 @@ defmodule Bonfire.Federate.ActivityPub.GroupIncomingFlagUITest do
      conn: conn(user: moderator, account: moderator_account)}
   end
 
-  test "reaches the group's moderators, on its moderation page and in their notifications", %{
+  if !Bonfire.Common.Extend.extension_enabled?(:bonfire_ui_groups),
+    do: @tag(skip: "opens a group's moderation page, which needs `bonfire_ui_groups`")
+
+  test "reaches the group's moderators on its moderation page", %{
     conn: conn,
     group: group,
     flag: flag
@@ -73,6 +76,10 @@ defmodule Bonfire.Federate.ActivityPub.GroupIncomingFlagUITest do
     |> visit("/group/#{group.character.username}/settings/moderation")
     |> wait_async()
     |> assert_has_or_open_browser("[data-id=feed] article", text: @post_text)
+  end
+
+  test "reaches the group's moderators in their notifications", %{conn: conn, flag: flag} do
+    assert {:ok, _} = ActivityPub.Federator.Transformer.handle_incoming(flag)
 
     conn
     |> visit("/notifications")

@@ -4,6 +4,8 @@ defmodule Bonfire.Federate.ActivityPub.AnnouncementChannelUITest do
   """
   use Bonfire.Federate.ActivityPub.ConnCase, async: false
   @moduletag :federation
+  if !Bonfire.Common.Extend.extension_enabled?(:bonfire_ui_groups),
+    do: @moduletag(skip: "opens a group's own pages, which need `bonfire_ui_groups`")
 
   import Tesla.Mock
   alias Bonfire.Classify.Categories
