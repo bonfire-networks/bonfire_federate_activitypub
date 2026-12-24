@@ -53,6 +53,45 @@ defmodule Bonfire.Federate.ActivityPub.GroupPageRedirectTest do
     assert redirect_of(Bonfire.Classify.Web.GroupNavigation.topic_path(group, topic)) == topic_id
   end
 
+  # Friendica asks like this. The page and the ActivityPub address have to agree on what such a request wants, or each sends it to the other forever
+  for accept <- [
+        "application/activity+json, */*",
+        ~s(application/ld+json; profile="https://www.w3.org/ns/activitystreams", application/activity+json, */*),
+        "application/json, */*"
+      ] do
+    test "a page sends a request that also accepts anything to the actor, which answers it (#{accept})",
+         %{owner: owner, group: group, actor_id: group_actor_id} do
+      for {path, actor_id} <- [
+            {"/&#{group.character.username}", group_actor_id},
+            {"/@#{owner.character.username}", URIs.canonical_url(owner, preload_if_needed: true)}
+          ] do
+        from_page =
+          build_conn() |> put_req_header("accept", unquote(accept)) |> get(path)
+
+        assert redirected_to(from_page) == actor_id
+
+        answer =
+          build_conn()
+          |> put_req_header("accept", unquote(accept))
+          |> get(URI.parse(actor_id).path)
+
+        assert json_response(answer, 200)["id"] == actor_id
+      end
+    end
+  end
+
+  test "a browser opening the actor id is still sent to the page", %{actor_id: actor_id} do
+    conn =
+      build_conn()
+      |> put_req_header(
+        "accept",
+        "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"
+      )
+      |> get(URI.parse(actor_id).path)
+
+    refute redirected_to(conn) == actor_id
+  end
+
   test "a mirrored group's page goes to its id on its own server", %{group: group} do
     assert {:ok, _} =
              Bonfire.Federate.ActivityPub.Peered.save_canonical_uri(

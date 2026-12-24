@@ -51,10 +51,12 @@ defmodule Bonfire.Federate.ActivityPub.LiveFederation.EditLiveTest do
       MastodonApi.resolve_account(api, author_url)
       |> ok_or_flunk("#{name} could not look up #{author_url}")
 
+    # taken before following, as the server can deliver the `Follow` while its API call is still open
+    since = DateTime.utc_now()
     {:ok, _} = MastodonApi.follow(api, account["id"]) |> ok_or_flunk("following our user")
 
     try do
-      Interop.await_incoming([type: "Follow", about: author_url], seconds: wait) ||
+      Interop.await_incoming([type: "Follow", about: author_url], seconds: wait, since: since) ||
         flunk("no Follow from #{name} reached us within #{wait}s")
 
       assert Interop.await_remote(

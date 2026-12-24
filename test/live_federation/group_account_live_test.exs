@@ -68,11 +68,13 @@ defmodule Bonfire.Federate.ActivityPub.LiveFederation.GroupAccountLiveTest do
 
     IO.puts("#{name} sees the group as #{account["acct"]}, `group: #{inspect(account["group"])}`")
 
+    # taken before following, as the server can deliver the `Follow` while its API call is still open
+    since = DateTime.utc_now()
     {:ok, _} = MastodonApi.follow(api, account["id"]) |> ok_or_flunk("following the group")
 
     try do
       follow =
-        Interop.await_incoming([type: "Follow", about: group_url], seconds: wait) ||
+        Interop.await_incoming([type: "Follow", about: group_url], seconds: wait, since: since) ||
           flunk("no Follow from #{name} reached us within #{wait}s")
 
       # the account as it acts on the wire, to recognise its reply later
