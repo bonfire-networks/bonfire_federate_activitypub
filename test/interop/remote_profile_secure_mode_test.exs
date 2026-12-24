@@ -101,10 +101,10 @@ defmodule Bonfire.Federate.ActivityPub.RemoteProfileSecureModeTest do
       session
       |> click_button("button[data-id=follow]", "Follow")
       |> wait_async()
-      |> assert_has("button", text: "Following")
+      # until their server accepts
+      |> assert_has("[data-id=unfollow]", text: "Requested")
 
-      assert Bonfire.Social.Graph.Follows.following?(me, remote) or
-               Bonfire.Social.Graph.Follows.requested?(me, remote)
+      assert Bonfire.Social.Graph.Follows.requested?(me, remote)
     end
 
     test "#{kind}: the profile of an actor seen for the first time, opened by its handle, renders",

@@ -44,6 +44,9 @@ defmodule Bonfire.Federate.ActivityPub.GroupDiscoverableTest do
     {:ok, conn: conn(user: me, account: account), listed: listed, unlisted: unlisted}
   end
 
+  if !Bonfire.Common.Extend.extension_enabled?(:bonfire_ui_groups),
+    do: @tag(skip: "opens the group directory, which needs `bonfire_ui_groups`")
+
   test "a remote group that declares itself undiscoverable isn't listed", %{
     conn: conn,
     listed: listed,

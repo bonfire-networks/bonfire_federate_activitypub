@@ -6,6 +6,8 @@ defmodule Bonfire.Federate.ActivityPub.TopicOutboxFetchUITest do
   """
   use Bonfire.Federate.ActivityPub.ConnCase, async: false
   @moduletag :federation
+  if !Bonfire.Common.Extend.extension_enabled?(:bonfire_ui_groups),
+    do: @moduletag(skip: "opens a topic in its group's page, which needs `bonfire_ui_groups`")
 
   import Tesla.Mock
 
